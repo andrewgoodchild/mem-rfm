@@ -1,0 +1,555 @@
+{
+ "note": "EXPLORATORY, digest_eval.py. Coverage: all 329 non-abstention MS/TR/KU questions (dev+heldout); turn_* use LongMemEval oracle has_answer user turns; turn_any counts 160-char clipped digest lines. Arm best-0.3 chosen on dev coverage; answer-level on 80 held-out questions (sonnet answer, haiku judge).",
+ "coverage": {
+  "dev/all": {
+   "n": 134,
+   "base": {
+    "sess": 0.992,
+    "sess_all": 0.978,
+    "turn_full": 0.958,
+    "turn_any": 0.958,
+    "turn_all_any": 0.933,
+    "tok": 23641.59
+   },
+   "first-0.15": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.954,
+    "turn_any": 0.971,
+    "turn_all_any": 0.948,
+    "tok": 23370.716,
+    "d_turn_full": [
+     -0.004,
+     -0.011,
+     0.0
+    ],
+    "d_turn_any": [
+     0.012,
+     -0.004,
+     0.033
+    ]
+   },
+   "first-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.947,
+    "turn_any": 0.993,
+    "turn_all_any": 0.97,
+    "tok": 23372.455,
+    "d_turn_full": [
+     -0.011,
+     -0.022,
+     -0.002
+    ],
+    "d_turn_any": [
+     0.034,
+     0.006,
+     0.066
+    ]
+   },
+   "best-0.15": {
+    "sess": 0.998,
+    "sess_all": 0.993,
+    "turn_full": 0.954,
+    "turn_any": 0.979,
+    "turn_all_any": 0.955,
+    "tok": 23373.724,
+    "d_turn_full": [
+     -0.004,
+     -0.011,
+     0.0
+    ],
+    "d_turn_any": [
+     0.021,
+     -0.001,
+     0.047
+    ]
+   },
+   "best-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.947,
+    "turn_any": 0.996,
+    "turn_all_any": 0.985,
+    "tok": 23374.925,
+    "d_turn_full": [
+     -0.011,
+     -0.022,
+     -0.002
+    ],
+    "d_turn_any": [
+     0.038,
+     0.012,
+     0.069
+    ]
+   }
+  },
+  "heldout/all": {
+   "n": 195,
+   "base": {
+    "sess": 0.996,
+    "sess_all": 0.99,
+    "turn_full": 0.971,
+    "turn_any": 0.971,
+    "turn_all_any": 0.949,
+    "tok": 23599.528
+   },
+   "first-0.15": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.966,
+    "turn_any": 0.978,
+    "turn_all_any": 0.959,
+    "tok": 23351.779,
+    "d_turn_full": [
+     -0.005,
+     -0.015,
+     0.0
+    ],
+    "d_turn_any": [
+     0.007,
+     -0.009,
+     0.024
+    ]
+   },
+   "first-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.952,
+    "turn_any": 0.977,
+    "turn_all_any": 0.969,
+    "tok": 23336.497,
+    "d_turn_full": [
+     -0.019,
+     -0.039,
+     -0.004
+    ],
+    "d_turn_any": [
+     0.006,
+     -0.019,
+     0.029
+    ]
+   },
+   "best-0.15": {
+    "sess": 0.999,
+    "sess_all": 0.995,
+    "turn_full": 0.966,
+    "turn_any": 0.977,
+    "turn_all_any": 0.959,
+    "tok": 23358.744,
+    "d_turn_full": [
+     -0.005,
+     -0.015,
+     0.0
+    ],
+    "d_turn_any": [
+     0.006,
+     -0.01,
+     0.023
+    ]
+   },
+   "best-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.952,
+    "turn_any": 0.985,
+    "turn_all_any": 0.974,
+    "tok": 23324.046,
+    "d_turn_full": [
+     -0.019,
+     -0.039,
+     -0.004
+    ],
+    "d_turn_any": [
+     0.013,
+     -0.005,
+     0.033
+    ]
+   }
+  },
+  "all/multi-session": {
+   "n": 125,
+   "base": {
+    "sess": 0.987,
+    "sess_all": 0.968,
+    "turn_full": 0.958,
+    "turn_any": 0.958,
+    "turn_all_any": 0.92,
+    "tok": 23570.072
+   },
+   "first-0.15": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.956,
+    "turn_any": 0.97,
+    "turn_all_any": 0.928,
+    "tok": 23315.328,
+    "d_turn_full": [
+     -0.002,
+     -0.006,
+     0.0
+    ],
+    "d_turn_any": [
+     0.012,
+     0.0,
+     0.028
+    ]
+   },
+   "first-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.943,
+    "turn_any": 0.984,
+    "turn_all_any": 0.952,
+    "tok": 23298.76,
+    "d_turn_full": [
+     -0.015,
+     -0.029,
+     -0.004
+    ],
+    "d_turn_any": [
+     0.026,
+     0.003,
+     0.053
+    ]
+   },
+   "best-0.15": {
+    "sess": 0.995,
+    "sess_all": 0.984,
+    "turn_full": 0.956,
+    "turn_any": 0.973,
+    "turn_all_any": 0.944,
+    "tok": 23318.872,
+    "d_turn_full": [
+     -0.002,
+     -0.006,
+     0.0
+    ],
+    "d_turn_any": [
+     0.016,
+     0.001,
+     0.034
+    ]
+   },
+   "best-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.943,
+    "turn_any": 0.984,
+    "turn_all_any": 0.96,
+    "tok": 23288.464,
+    "d_turn_full": [
+     -0.015,
+     -0.029,
+     -0.004
+    ],
+    "d_turn_any": [
+     0.026,
+     0.007,
+     0.051
+    ]
+   }
+  },
+  "all/temporal-reasoning": {
+   "n": 132,
+   "base": {
+    "sess": 0.998,
+    "sess_all": 0.992,
+    "turn_full": 0.955,
+    "turn_any": 0.955,
+    "turn_all_any": 0.932,
+    "tok": 23682.932
+   },
+   "first-0.15": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.945,
+    "turn_any": 0.967,
+    "turn_all_any": 0.955,
+    "tok": 23429.97,
+    "d_turn_full": [
+     -0.01,
+     -0.028,
+     0.0
+    ],
+    "d_turn_any": [
+     0.012,
+     -0.014,
+     0.04
+    ]
+   },
+   "first-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.93,
+    "turn_any": 0.973,
+    "turn_all_any": 0.97,
+    "tok": 23410.682,
+    "d_turn_full": [
+     -0.025,
+     -0.053,
+     -0.003
+    ],
+    "d_turn_any": [
+     0.018,
+     -0.021,
+     0.06
+    ]
+   },
+   "best-0.15": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.945,
+    "turn_any": 0.971,
+    "turn_all_any": 0.947,
+    "tok": 23428.977,
+    "d_turn_full": [
+     -0.01,
+     -0.028,
+     0.0
+    ],
+    "d_turn_any": [
+     0.016,
+     -0.013,
+     0.048
+    ]
+   },
+   "best-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.93,
+    "turn_any": 0.989,
+    "turn_all_any": 0.985,
+    "tok": 23409.364,
+    "d_turn_full": [
+     -0.025,
+     -0.053,
+     -0.003
+    ],
+    "d_turn_any": [
+     0.033,
+     0.0,
+     0.07
+    ]
+   }
+  },
+  "all/knowledge-update": {
+   "n": 72,
+   "base": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 1.0,
+    "turn_any": 1.0,
+    "turn_all_any": 1.0,
+    "tok": 23576.042
+   },
+   "first-0.15": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 1.0,
+    "turn_any": 1.0,
+    "turn_all_any": 1.0,
+    "tok": 23306.958,
+    "d_turn_full": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "d_turn_any": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "first-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 1.0,
+    "turn_any": 1.0,
+    "turn_all_any": 1.0,
+    "tok": 23332.931,
+    "d_turn_full": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "d_turn_any": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "best-0.15": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 1.0,
+    "turn_any": 1.0,
+    "turn_all_any": 1.0,
+    "tok": 23327.083,
+    "d_turn_full": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "d_turn_any": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "best-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 1.0,
+    "turn_any": 1.0,
+    "turn_all_any": 1.0,
+    "tok": 23324.097,
+    "d_turn_full": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "d_turn_any": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  },
+  "all/all": {
+   "n": 329,
+   "base": {
+    "sess": 0.994,
+    "sess_all": 0.985,
+    "turn_full": 0.966,
+    "turn_any": 0.966,
+    "turn_all_any": 0.942,
+    "tok": 23616.66
+   },
+   "first-0.15": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.961,
+    "turn_any": 0.975,
+    "turn_all_any": 0.954,
+    "tok": 23359.492,
+    "d_turn_full": [
+     -0.005,
+     -0.013,
+     0.0
+    ],
+    "d_turn_any": [
+     0.009,
+     -0.003,
+     0.022
+    ]
+   },
+   "first-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.95,
+    "turn_any": 0.983,
+    "turn_all_any": 0.97,
+    "tok": 23351.143,
+    "d_turn_full": [
+     -0.016,
+     -0.029,
+     -0.006
+    ],
+    "d_turn_any": [
+     0.017,
+     -0.001,
+     0.037
+    ]
+   },
+   "best-0.15": {
+    "sess": 0.998,
+    "sess_all": 0.994,
+    "turn_full": 0.961,
+    "turn_any": 0.978,
+    "turn_all_any": 0.957,
+    "tok": 23364.845,
+    "d_turn_full": [
+     -0.005,
+     -0.013,
+     0.0
+    ],
+    "d_turn_any": [
+     0.012,
+     -0.001,
+     0.026
+    ]
+   },
+   "best-0.3": {
+    "sess": 1.0,
+    "sess_all": 1.0,
+    "turn_full": 0.95,
+    "turn_any": 0.989,
+    "turn_all_any": 0.979,
+    "tok": 23344.769,
+    "d_turn_full": [
+     -0.016,
+     -0.029,
+     -0.006
+    ],
+    "d_turn_any": [
+     0.023,
+     0.008,
+     0.04
+    ]
+   }
+  }
+ },
+ "answer": {
+  "n": 80,
+  "arm": "best-0.3",
+  "answer_model": "sonnet",
+  "judge_model": "haiku",
+  "acc": {
+   "base": 0.9125,
+   "best-0.3": 0.8625
+  },
+  "paired": [
+   -0.05,
+   -0.1125,
+   0.0
+  ],
+  "mcnemar": {
+   "x_only": 1,
+   "y_only": 5,
+   "p": 0.2188
+  },
+  "by_category": {
+   "multi-session": {
+    "n": 30,
+    "base": 0.867,
+    "best-0.3": 0.767,
+    "paired": [
+     -0.1,
+     -0.233,
+     0.0
+    ]
+   },
+   "temporal-reasoning": {
+    "n": 32,
+    "base": 0.938,
+    "best-0.3": 0.906,
+    "paired": [
+     -0.031,
+     -0.156,
+     0.062
+    ]
+   },
+   "knowledge-update": {
+    "n": 18,
+    "base": 0.944,
+    "best-0.3": 0.944,
+    "paired": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  }
+ }
+}
