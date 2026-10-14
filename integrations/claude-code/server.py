@@ -74,6 +74,10 @@ class SearchHit(BaseModel):
     saved: str = Field(description="date the memory was saved (YYYY-MM-DD); "
                                    "weigh old advice against newer changes")
     score: float = Field(description="similarity x rfm_prior, the ranking score")
+    valid_until: str | None = Field(
+        default=None, description="set only by an as_of search: this is an "
+        "OLD version of memory `id`, replaced by memory_update on this date "
+        "(YYYY-MM-DD)")
 
 
 class MemoryRow(BaseModel):
@@ -87,6 +91,8 @@ class MemoryRow(BaseModel):
     scope: str | None = Field(
         default=None, description="scope this memory is confined to; None = "
         "visible everywhere. Surfaced so a wrong-scope save is diagnosable.")
+    versions: int = Field(default=0, description="earlier versions kept by "
+                          "memory_update; reachable with memory_search(as_of=...)")
 
 
 class ListResult(BaseModel):
@@ -103,7 +109,8 @@ class FeedbackResult(BaseModel):
 
 class UpdateResult(BaseModel):
     id: int
-    status: str
+    status: str = Field(description="'updated' (previous text kept as a "
+                        "version) or 'unchanged' (identical content)")
     accesses: int = Field(description="access history, preserved across the edit")
     value_score: float
     outcomes: int
@@ -194,6 +201,9 @@ def db():
                 for col, ddl in (
                     ("embedding", "ALTER TABLE rfm_memories ADD COLUMN embedding BLOB"),
                     ("scope", "ALTER TABLE rfm_memories ADD COLUMN scope TEXT"),
+                    # When the CURRENT text became valid; NULL = created_at.
+                    # memory_update moves it forward and archives the old text.
+                    ("valid_from", "ALTER TABLE rfm_memories ADD COLUMN valid_from REAL"),
                 ):
                     if col in cols:
                         continue
@@ -205,11 +215,46 @@ def db():
                         # ALTER. Losing that race is success, not failure.
                         if "duplicate column" not in str(e):
                             raise
+                _ensure_versions(conn)
             except BaseException:
                 conn.close()
                 raise
             _db = conn
     return _db
+
+
+# Superseded versions live in their own table rather than as flagged rows of
+# rfm_memories. A dozen readers outside this file (SessionStart injection,
+# per-turn retrieval, the condition hook, outcome inference, prune, the
+# sweep's dedupe and eviction) SELECT from rfm_memories directly; a flag
+# column would have to be honoured by every one of them, and the one that
+# forgot would inject or credit a fact the user already corrected. Keeping
+# rfm_memories = "currently valid" makes the default safe by construction.
+# superseded_by is the live memory id (the slot); invalid_at is when this
+# text stopped being true. A version is valid on [valid_from, invalid_at).
+VERSIONS_DDL = """
+CREATE TABLE IF NOT EXISTS rfm_memory_versions (
+  id            INTEGER PRIMARY KEY,
+  superseded_by INTEGER NOT NULL,
+  content       TEXT NOT NULL,
+  embedding     BLOB,
+  scope         TEXT,
+  valid_from    REAL NOT NULL,
+  invalid_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rfm_memory_versions_slot
+  ON rfm_memory_versions(superseded_by);
+"""
+
+
+def _ensure_versions(conn):
+    """Idempotent. Also drops versions whose live memory is gone: prune,
+    eviction and other clients delete from rfm_memories without knowing this
+    table exists, and "forget that" has to forget the history too."""
+    conn.executescript(VERSIONS_DDL)
+    conn.execute("DELETE FROM rfm_memory_versions WHERE superseded_by NOT IN "
+                 "(SELECT id FROM rfm_memories)")
+    conn.commit()
 
 
 def embed(text: str) -> bytes:
@@ -397,29 +442,38 @@ def _save(content: str, scope: str | None = None) -> SaveResult:
 
 
 def _update(memory_id: int, content: str) -> UpdateResult:
-    """Rewrite a memory's content while keeping everything it has earned.
+    """Supersede a memory's content while keeping everything it has earned.
 
-    Without this the only edit path is delete-then-save, which resets
-    access_count, last_access, bla_cache, value_score and outcome_count --
-    exactly the state the system exists to accumulate, discarded on the most
-    common maintenance operation there is. The schema makes the fix trivial:
-    content and embedding are host-owned, every scoring column is
-    extension-maintained, so a plain UPDATE preserves all of them.
+    The old text is not overwritten: it moves to rfm_memory_versions with
+    invalid_at = now and superseded_by = this id, so memory_search(as_of=...)
+    can still answer "what did we believe then". The live row keeps its id.
 
-    Outcome history carries over deliberately. It is evidence about the slot
-    ("agents keep needing this fact and it keeps working"), not about the
-    exact wording. The trade-off is documented in docs/api.md: it means a
-    memory can bank a reputation and then be rewritten, so updates are worth
-    the same scrutiny as saves."""
+    The ledger (accesses, value_score, outcome_count) stays with the live
+    id rather than being reset or split across versions. Ids are what the
+    agent, the injection transcript and outcome inference all hold, so the
+    slot has to stay addressable; and outcome history is evidence about the
+    slot ("agents keep needing this fact and it keeps working"), not the
+    exact wording -- delete-then-save would discard exactly the state this
+    system exists to accumulate. The trade-off (docs/api.md): a memory can
+    bank a reputation and then be rewritten, so updates deserve the same
+    scrutiny as saves. Versions carry no ledger of their own; they are only
+    reachable through an as_of search, which ranks them by their slot's
+    prior and never records access on them."""
     content = _check(content)
     vec = embed(content)                # before _lock: may load the model
     with _lock:
         d = db()
         row = d.execute(
-            "SELECT access_count, value_score, outcome_count, scope "
+            "SELECT access_count, value_score, outcome_count, scope, content, "
+            "embedding, coalesce(valid_from, created_at) "
             "FROM rfm_memories WHERE id = ?", (memory_id,)).fetchone()
         if row is None:
             raise ValueError(f"no memory with id {memory_id}")
+        if row[4] == content:
+            # Idempotent (the tool says so): re-sending the same text must
+            # not mint an empty version each time.
+            return UpdateResult(id=memory_id, status="unchanged", accesses=row[0],
+                                value_score=round(row[1], 4), outcomes=row[2])
         # Clash within the target's own scope only: the same text in another
         # scope serves different searches, and refusing the update with
         # 'delete one of the two' would destroy a valid memory's history.
@@ -429,8 +483,13 @@ def _update(memory_id: int, content: str) -> UpdateResult:
         if clash:
             raise ValueError(f"memory {clash[0]} already has that exact content; "
                              f"delete one of the two rather than duplicating")
-        d.execute("UPDATE rfm_memories SET content = ?, embedding = ? WHERE id = ?",
-                  (content, vec, memory_id))
+        now = time.time()
+        d.execute(
+            "INSERT INTO rfm_memory_versions(superseded_by, content, embedding, "
+            "scope, valid_from, invalid_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (memory_id, row[4], row[5], row[3], row[6], now))
+        d.execute("UPDATE rfm_memories SET content = ?, embedding = ?, "
+                  "valid_from = ? WHERE id = ?", (content, vec, now, memory_id))
         d.commit()
     log("update", id=memory_id, chars=len(content), content=_redact(content),
         accesses=row[0], value=row[1], outcomes=row[2])
@@ -443,7 +502,9 @@ def _get(memory_id: int) -> MemoryRow:
     d = db()
     r = d.execute(
         """SELECT id, content, created_at, access_count, value_score,
-                  outcome_count, rfm_score(id), scope
+                  outcome_count, rfm_score(id), scope,
+                  (SELECT count(*) FROM rfm_memory_versions
+                   WHERE superseded_by = rfm_memories.id)
            FROM rfm_memories WHERE id = ?""",
         (memory_id,)).fetchone()
     if r is None:
@@ -451,20 +512,80 @@ def _get(memory_id: int) -> MemoryRow:
     return MemoryRow(id=r[0], content=r[1],
                      created=_day(r[2]),
                      accesses=r[3], value=round(r[4], 3), outcomes=r[5],
-                     score=round(r[6], 4), scope=r[7])
+                     score=round(r[6], 4), scope=r[7], versions=r[8])
 
 
 def _day(ts: float) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(ts))
 
 
+def _as_of_ts(as_of: str) -> float:
+    """ISO date or datetime -> epoch seconds. A bare date means the END of
+    that day: memories carry second-resolution timestamps, and a cutoff at
+    midnight drops facts saved earlier the same day (on LongMemEval-S a
+    timestamp-exact cutoff removed same-day evidence in 44 of 500
+    questions; bench-quality/supersede_eval.py)."""
+    import datetime as _dt
+    s = str(as_of).strip()
+    try:
+        if len(s) == 10:
+            d = _dt.datetime.strptime(s, "%Y-%m-%d")
+            return d.replace(hour=23, minute=59, second=59).timestamp()
+        return _dt.datetime.fromisoformat(s).timestamp()
+    except ValueError:
+        raise ValueError(f"as_of must be YYYY-MM-DD or an ISO datetime, "
+                         f"got {as_of!r}") from None
+
+
+def _search_as_of(query, qvec, limit, scope, min_score, as_of):
+    """Point-in-time search: what was valid at `as_of`. Live rows whose
+    current text was already valid then, plus archived versions whose
+    [valid_from, invalid_at) window contains it. Read-only by design -- a
+    historical query is an audit, not a use, so nothing records an access.
+    Versions rank by their slot's prior (rfm_prior of superseded_by),
+    computed now, not as of then."""
+    t = _as_of_ts(as_of)
+    d = db()
+    scope_v = "" if scope is None else "AND (v.scope = ? OR v.scope IS NULL)"
+    rows = d.execute(
+        f"""SELECT id, content, sim * prior AS score, created_at, until FROM (
+               SELECT id, content, coalesce(valid_from, created_at) AS created_at,
+                      NULL AS until,
+                      max(1.0 - vec_distance_cosine(embedding, ?), 0) AS sim,
+                      rfm_prior(id) AS prior
+               FROM rfm_memories WHERE embedding IS NOT NULL
+                    AND coalesce(valid_from, created_at) <= ? {_scope_sql(scope)}
+               UNION ALL
+               SELECT v.superseded_by, v.content, v.valid_from, v.invalid_at,
+                      max(1.0 - vec_distance_cosine(v.embedding, ?), 0),
+                      rfm_prior(v.superseded_by)
+               FROM rfm_memory_versions v JOIN rfm_memories m
+                    ON m.id = v.superseded_by
+               WHERE v.embedding IS NOT NULL AND v.valid_from <= ?
+                     AND v.invalid_at > ? {scope_v})
+           WHERE score >= ? ORDER BY score DESC LIMIT ?""",
+        (qvec, t, *_scope_args(scope), qvec, t, t, *_scope_args(scope),
+         min_score, limit)).fetchall()
+    log("search", query=_redact(query), limit=limit, scope=scope, as_of=as_of,
+        results=[{"id": r[0], "score": round(r[2], 4),
+                  "version": r[4] is not None} for r in rows])
+    return [SearchHit(id=r[0], content=r[1], saved=_day(r[3]), score=round(r[2], 4),
+                      valid_until=None if r[4] is None else _day(r[4]))
+            for r in rows]
+
+
 def _search(query: str, limit: int = 5, scope: str | None = None,
-            min_score: float = 0.0) -> list[SearchHit]:
+            min_score: float = 0.0, as_of: str | None = None) -> list[SearchHit]:
     # Same clamp as _list: SQLite reads LIMIT -1 as unlimited, so an
     # unclamped limit=-1 (or k=-1) dumped the whole store into context AND
     # recorded an access on every row outside the window.
     limit = max(1, min(int(limit), 200))
+    if as_of is not None:
+        _as_of_ts(as_of)                # validate before loading the model
     qvec = embed(query)                 # before _lock: may load the model
+    if as_of is not None:
+        with _lock:
+            return _search_as_of(query, qvec, limit, scope, min_score, as_of)
     with _lock:
         d = db()
         # The FROZEN composition (PROTOCOL.md): clamped similarity x bounded
@@ -615,6 +736,8 @@ def _delete(memory_id: int) -> DeleteResult:
     d = db()
     gone = d.execute("DELETE FROM rfm_memories WHERE id = ?", (memory_id,)).rowcount
     d.execute("DELETE FROM rfm_accesses WHERE memory_id = ?", (memory_id,))
+    # "Forget that" forgets every version, not just the current text.
+    d.execute("DELETE FROM rfm_memory_versions WHERE superseded_by = ?", (memory_id,))
     d.commit()
     log("delete", id=memory_id, deleted=bool(gone))
     return DeleteResult(id=memory_id, deleted=bool(gone))
@@ -666,8 +789,8 @@ def memory_save(content: str, scope: str | None = None) -> SaveResult:
 
 @mcp.tool(annotations=_ann("Search memories"))
 def memory_search(query: str, limit: int = 5, scope: str | None = None,
-                  min_score: float = 0.0, k: int | None = None
-                  ) -> list[SearchHit]:
+                  min_score: float = 0.0, k: int | None = None,
+                  as_of: str | None = None) -> list[SearchHit]:
     """Search stored memories. Ranking = semantic similarity x usefulness
     (memories that were recently/frequently used and got positive feedback
     rank higher). Returns ids — after acting on a memory, report whether it
@@ -679,8 +802,13 @@ def memory_search(query: str, limit: int = 5, scope: str | None = None,
     Not read-only: retrieval counts as usage, so returned memories record an
     access, which feeds the recency and frequency terms. Repeat retrievals
     of the same memory within a short window record only once, so retries
-    don't inflate it."""
-    return _search(query, k if k is not None else limit, scope, min_score)
+    don't inflate it.
+
+    Default results are the CURRENT version of each memory. `as_of`
+    (YYYY-MM-DD, or an ISO datetime) instead returns what was valid at that
+    time, including text later replaced by memory_update (marked
+    `valid_until`); such searches are read-only and record no access."""
+    return _search(query, k if k is not None else limit, scope, min_score, as_of)
 
 
 @mcp.tool(annotations=_ann("Record whether a memory helped"))
@@ -708,7 +836,9 @@ def memory_update(memory_id: int, content: str) -> UpdateResult:
     Use this — not delete-then-save — when a stored fact is outdated or
     wrong but still the right thing to remember: a changed build command, a
     moved path, a superseded convention. Delete-then-save resets the usage
-    history and outcome record; this preserves both."""
+    history and outcome record; this preserves both. The previous text is
+    kept as a superseded version (memory_search with as_of finds it);
+    normal searches see only the new text."""
     return _update(memory_id, content)
 
 
