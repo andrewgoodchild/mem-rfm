@@ -4,12 +4,15 @@ resolve their payload fields and transcript reader from it, so the
 installed wiring and the runtime cannot drift apart. (The pattern is
 Hindsight's hook-lifecycle registry, vectorize-io/hindsight, MIT.)
 
-mem-rfm's lifecycle has four stages. Hindsight's has three; the extra one,
-post_tool, is what lets a memory surface the moment its condition fires:
+mem-rfm's lifecycle has four stages (post_tool rides two host events).
+Hindsight's has three; the extra one, post_tool, is what lets a memory
+surface the moment its condition fires:
 
   session_start  inject the top memories by prior        (session_start.py)
   prompt         per-turn retrieval, off by default      (user_prompt_submit.py)
   post_tool      condition-triggered JIT, off by default (post_tool_use.py)
+                 — also on the host's tool-FAILURE event, where a non-zero
+                 exit is delivered (post_tool_failure, same script)
   session_end    outcomes, correction mining, pruning    (session_end.py)
 
 Adding a harness is adding a row here and a transcript reader in
@@ -33,7 +36,8 @@ HookSpec = collections.namedtuple("HookSpec", "event script matcher timeout")
 Harness = collections.namedtuple(
     "Harness", "name settings config_style timeout_unit payload reader hooks")
 
-STAGES = ("session_start", "prompt", "post_tool", "session_end")
+STAGES = ("session_start", "prompt", "post_tool", "post_tool_failure",
+          "session_end")
 
 HARNESSES = {
     "claude-code": Harness(
@@ -56,6 +60,11 @@ HARNESSES = {
             # fires per tool call, and a Python spawn on every Read/Edit/Grep
             # would add latency to the very sessions it measures.
             "post_tool": HookSpec("PostToolUse", "post_tool_use.py", "Bash", 10),
+            # A non-zero Bash exit is delivered on PostToolUseFailure, never
+            # PostToolUse; show-on-error JIT needs both. Same script, same
+            # inertness (RFM_JIT unset -> exits before reading stdin).
+            "post_tool_failure": HookSpec("PostToolUseFailure",
+                                          "post_tool_use.py", "Bash", 10),
             # Per-turn query-conditioned retrieval (RFM_PERTURN=1). Registered
             # always, INERT unless the flag is set (Track 21b). It runs an
             # optional applicability judge (RFM_PERTURN_JUDGE), a nested LLM

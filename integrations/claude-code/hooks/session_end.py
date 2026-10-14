@@ -142,6 +142,77 @@ def derive_condition(content):
     return ",".join(c for c in CONDITION_CLASSES if c in text)
 
 
+# Show-on-error retrieval (RFM_JIT; hooks/post_tool_use.py::jit_inject) reads
+# memories by the same condition vocabulary the outcome gate uses, so a
+# memory surfaced at a failure is exactly one that can earn a conditioned +1
+# there. Some classes name their cause outright; others ("no such file or
+# directory", "command not found", ...) fire constantly and incidentally
+# (Track 19: the path class fired in 10 of 21 sessions, never as the
+# memory's problem), so a memory matched only on one of those must also
+# share a discriminating key with the failure — the missing module, path or
+# program — before it may be surfaced.
+SPECIFIC_CLASSES = frozenset((
+    "bad interpreter", "extensionerror", "versionrequirementerror",
+    "distributionnotfound", "pkg_resources"))
+_SIG_KEYS = (
+    re.compile(r"no module named ['\"]?([A-Za-z_][\w.]*)", re.I),
+    re.compile(r"cannot import name ['\"]?([A-Za-z_]\w*)", re.I),
+    re.compile(r"([\w.+-]+): command not found", re.I),
+    re.compile(r"command not found: ([\w.+-]+)", re.I),
+    re.compile(r"([^\s'\":]+)['\"]?: no such file or directory", re.I),
+    re.compile(r"no such file or directory: ['\"]?([^\s'\"]+)", re.I),
+    re.compile(r"\b([A-Z]\w*(?:Error|Exception|NotFound))\b"),
+    re.compile(r"\b([A-Za-z][\w.-]+) (?:needs|requires) ", re.I),
+)
+_SIG_STOP = {"error", "exception", "python", "python3", "bash", "zsh", "sh",
+             "tmp", "usr", "bin", "lib", "dev", "null", "line"}
+
+
+def error_signature(body):
+    """Structural signature of a tool result: the condition classes it
+    exhibits (fired_classes' matching, one result at a time) plus
+    discriminating keys — missing module (and its top package), missing
+    path (and its basename), missing program, exception class names.
+    None when no condition class appears: the trigger is the class, the
+    keys only choose among memories that share it."""
+    text = (body or "")[:8000]
+    low = text.lower()
+    classes = tuple(c for c in CONDITION_CLASSES if c in low)
+    if not classes:
+        return None
+    keys = set()
+    for pat in _SIG_KEYS:
+        for m in pat.finditer(text):
+            k = m.group(1).strip("'\"`.,;:()").lower()
+            for part in (k, k.rsplit("/", 1)[-1], k.split(".")[0]):
+                # A class name is the trigger, not a discriminator: as a
+                # key it would match every memory stamped with that class.
+                if (len(part) >= 3 and part not in _SIG_STOP
+                        and part not in CONDITION_CLASSES):
+                    keys.add(part)
+    return {"classes": classes, "keys": frozenset(keys)}
+
+
+def signature_match(sig, content, condition_class=None):
+    """How well a stored memory answers this failure: None if it must not
+    be surfaced, else the count of signature keys its text names (higher is
+    better). The memory's condition_class (stamped, else derived from its
+    content) must share a class with the failure; a match on a generic
+    class additionally needs at least one shared key."""
+    if not sig:
+        return None
+    cond = derive_condition(content) if condition_class is None \
+        else condition_class
+    shared = {c for c in cond.split(",") if c} & set(sig["classes"])
+    if not shared:
+        return None
+    text = str(content).lower()
+    overlap = sum(1 for k in sig["keys"] if k in text)
+    if not overlap and not (shared & SPECIFIC_CLASSES):
+        return None
+    return overlap
+
+
 def ensure_conditions(db):
     """Host-owned column (rfm_schema.sql: tables are host-owned; the
     extension maintains only its marked columns): add condition_class if
