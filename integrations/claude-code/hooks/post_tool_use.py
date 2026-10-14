@@ -191,6 +191,11 @@ def main():
         return
     if payload.get("tool_name") != "Bash":
         return
+    # PostToolUse fires inside subagents too, under the PARENT's session_id:
+    # a worker's failures would count toward the parent's struggle trigger
+    # and its nudge would land in the worker. Subagents are out of scope.
+    if harnesses.is_subagent(harnesses.current(), payload):
+        return
     cmd = (payload.get("tool_input") or {}).get("command", "")
     prog = se.program(cmd)
     if not prog or prog in GENERIC:

@@ -39,7 +39,7 @@ def check(name, ok, detail=""):
 
 print("registry")
 for name, h in harnesses.HARNESSES.items():
-    check(f"{name}: all four stages declared",
+    check(f"{name}: every lifecycle stage declared",
           set(h.hooks) == set(harnesses.STAGES), str(sorted(h.hooks)))
     missing = [s.script for s in h.hooks.values()
                if not os.path.exists(os.path.join(HERE, "hooks", s.script))]

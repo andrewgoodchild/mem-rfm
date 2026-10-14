@@ -454,6 +454,13 @@ def main():
     except Exception:
         payload = {}
     harness = harnesses.current()
+    # Subagent gate. Claude Code fires SubagentStop, not SessionEnd, for a
+    # worker today, so this is defence in depth: if a host ever does run
+    # SessionEnd inside a subagent, its slice of the task must neither stage
+    # candidates nor grade memories (see hooks/pre_tool_use.py).
+    if harnesses.is_subagent(harness, payload):
+        _log({"op": "session_end", "skipped": "subagent"})
+        return
     transcript = harnesses.payload_field(harness, "transcript", payload)
     if not transcript or not os.path.exists(transcript):
         return
