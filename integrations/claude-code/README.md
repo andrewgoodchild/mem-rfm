@@ -77,7 +77,11 @@ block in `~/.claude/CLAUDE.md`, and installs the `/memory-review` skill.
   transfer.
 - `hooks/session_end.py` mines the transcript for failed→fixed command
   pairs and stages them to `pending-memories.md` (ratified by
-  `/memory-review`, never auto-saved), and infers outcomes for memories the
+  `/memory-review`, never auto-saved) — each with a reconcile line naming
+  its nearest stored memories and pending candidates (similarity,
+  likely-duplicate mark) and the transcript range it came from, so review
+  can skip or merge a restated lesson (`RFM_RECONCILE=0` turns it off) —
+  and infers outcomes for memories the
   session acted on — so routine feedback costs no model turns; explicit
   `memory_feedback` is reserved for what inference cannot see.
 
