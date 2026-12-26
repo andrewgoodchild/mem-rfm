@@ -126,7 +126,7 @@ cost/safety bounds, the rest tested benefit.
 The table reads as a boundary, not a verdict. The benefit predictions on
 repository coding all failed — the agents do not pay the costs the
 memories describe, because a frontier agent reads or re-derives from the
-repo. **The last row flips because it removes the feature every negative
+repo. **The Track 22 row flips because it removes the feature every negative
 shared — the control could reach the source.** With the timeline behind a
 budgeted query tool and no code execution, the digest helped, cleanly and
 significantly. Its control twin (Track 21b, same data and digest but the

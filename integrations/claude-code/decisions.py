@@ -199,6 +199,20 @@ def main(argv=None):
     if not chat:
         print("no conversation in that file")
         return 1
+    db = None
+    if args.save:
+        # Before the model calls: vectors from another model would break
+        # every later search of the store, so there is no point forming.
+        db = sqlite3.connect(sweep.DB_PATH, timeout=10.0)
+        rfm.register(db)
+        store.ensure(db)
+        probe = ups.embed("dimension probe")
+        clash = probe and store.embedder_clash(db, ups.EMBEDDER_ID, len(probe))
+        if clash:
+            db.close()
+            print(f"{clash}; run `mem_rfm_cli.py reembed`, or set "
+                  "RFM_EMBEDDER back")
+            return 1
     parts = windows(chat)
     skipped = max(0, len(parts) - MAX_WINDOWS)
     memories = [m for part in parts[skipped:]
@@ -219,9 +233,6 @@ def main(argv=None):
         sweep._log({"op": "decide", **summary, "saved": 0})
         print(json.dumps({**summary, "saved": None}))
         return 0
-    db = sqlite3.connect(sweep.DB_PATH, timeout=10.0)
-    rfm.register(db)
-    store.ensure(db)
     ids = save(db, memories, source_of(chat), args.scope or store.project(),
                ups.embed, transcript=args.transcript)
     db.commit()

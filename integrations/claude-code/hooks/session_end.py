@@ -79,8 +79,9 @@ import store  # noqa: E402  (server.py's sibling; host schema)
 # (token similarity instead); a first-run download belongs to the sweep.
 similarity.LOCAL_ONLY = True
 
-DB_PATH = os.path.expanduser(
-    os.environ.get("RFM_MEMORY_DB", "~/.sqlite-rfm/claude-code.db"))
+# Absolute, so a bare RFM_MEMORY_DB=local.db still has a directory.
+DB_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("RFM_MEMORY_DB", "~/.sqlite-rfm/claude-code.db")))
 OUT = os.path.join(os.path.dirname(DB_PATH), "pending-memories.md")
 # log_env mirrors server.py's RFM_LOG/RFM_LOG_CONTENT semantics exactly (one
 # owner for both processes), so the hook's audit lines land in the same file

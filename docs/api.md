@@ -34,8 +34,8 @@ add columns to an existing table; hosts own their migrations.
 
 ### Three ways to compute the same number
 
-`rfm_prior(id)` reads its own row, which costs a `prepare` per row because
-the id is interpolated into the statement. That is right for scoring a
+`rfm_prior(id)` reads its own row, which costs one extra `SELECT` per row
+scored. That is right for scoring a
 handful of candidates and wrong for ranking a whole table. `rfm_prior_of`
 takes the columns instead, so the scan reads each row once, as it was going
 to anyway. And the arithmetic is plain enough to write in SQL, which
@@ -150,7 +150,7 @@ Schema version 3 (2026-11-08) adds `quote` (the verbatim excerpt a `decide`
 memory rests on; a `decide` row also records its transcript in `origins` as
 `transcript:<path>`), `verified` (the verify pass's last verdict:
 `confirmed`, `contradicted`, `unsupported`, `source_gone`, or NULL for never
-checked) and `verified_at`. `mem_rfm_cli.py verify` writes them; every
+checked; a check the model never answered writes nothing) and `verified_at`. `mem_rfm_cli.py verify` writes them; every
 delivery path skips `contradicted` rows (`RFM_VERIFY_GATE=0` lifts that);
 `memory_update` clears both, since a verdict is about one wording.
 
@@ -203,9 +203,6 @@ is what makes the audit queries trustworthy.
 silently truncate `1.9` to row 1 and coerce text to row 0), and numeric
 arguments reject NULL and non-finite values rather than reading them as 0.0.
 
-Mutating functions are `DIRECTONLY`: they cannot be invoked from views,
-triggers or generated columns.
-
 ## MCP server
 
 `integrations/claude-code/server.py` wraps the above for Claude Code or any
@@ -218,6 +215,7 @@ MCP client.
 | `memory_feedback` | signed outcome; optional `score` in [-1,1] and a `note` for the log |
 | `memory_update` | rewrite content, keep accumulated usage and value |
 | `memory_get` | read one memory back by id |
+| `memory_status` | counts of memories, accesses and outcomes |
 | `memory_list` | ranked, with `total` and `has_more` |
 | `memory_delete` | permanent, including access history |
 | `memory_export` | capped markdown view; `mem_rfm_cli.py export` is the lossless backup |
@@ -236,9 +234,8 @@ wrapped in a success envelope.
 One database across many projects otherwise means one pool: a build quirk
 from one repository competing for rank in every other. `scope` is a free
 string (the repo name is the convention) set on save; a search passing that
-scope sees its own scope **plus everything unscoped**. Every automatic
-delivery path applies the same rule with the session's repository, case
-folded: session-start injection, per-turn retrieval, show-on-error and the
+scope sees its own scope **plus everything unscoped**, case folded. Every
+automatic delivery path applies the same rule with the session's repository: session-start injection, per-turn retrieval, show-on-error and the
 mod. So project facts stay put while preferences saved without a scope remain
 visible everywhere. `memory_search` with no `scope` still searches everything.
 
@@ -250,7 +247,7 @@ two things guard the signal:
 - **`RFM_ACCESS_WINDOW`** (default 60s) suppresses a second access for the
   same memory inside the window. Without it a client that retries, or fires
   speculative searches, manufactures frequency out of nothing — and because
-  activation clamps an access's age at `EPS = 1e-3` days, a burst of
+  activation clamps an access's age at `EPS = 1e-3` seconds, a burst of
   near-instant re-accesses is not a small error but the largest available
   one. ACT-R's spacing effect is about genuine rehearsal.
 - **`min_score`** drops weak matches before they are returned, which also
@@ -357,8 +354,8 @@ rather than assuming it did.
 integrations/claude-code/log_stats.py [--days 7]
 ```
 
-reports loop closure (what fraction of retrieved memories ever got an
-outcome), prior liveness, and how often RFM changed the returned set or its
+reports loop closure (outcomes from any source, explicit, inferred or
+judged, against memories shown by search or a hook), prior liveness, and how often RFM changed the returned set or its
 order. It flags an open loop and a dead prior explicitly, because both look
 like normal operation from the outside.
 

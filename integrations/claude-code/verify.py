@@ -7,8 +7,10 @@ sees it: in Track 31 a stale decision sat in front of the agent on 15 runs
 and earned nothing, and nothing demoted it. The source can do what the
 ledger cannot. `decide` keeps each memory's verbatim quote and the
 transcript it was formed from; this reads that transcript again, finds the
-window the quote sits in, and asks whether the conversation, read whole,
-still supports the memory as stated.
+window the quote sits in, and asks whether that part of the conversation
+still supports the memory as stated. It reads that one window (at most
+decisions.CAP characters), as Track 35 measured it: a rule settled in one
+window of a long session and reversed in a later one can come back confirmed.
 
 Verdicts, written to `verified` with `verified_at`:
   confirmed     the window supports the memory as a decision the developer
@@ -20,7 +22,11 @@ Verdicts, written to `verified` with `verified_at`:
   unsupported   the quote is in the window but the window does not decide
                 the thing, or the quote itself is gone;
   source_gone   the transcript no longer exists (Claude Code deletes old
-                ones), so nothing can be checked.
+                ones), so nothing can be checked. Never replaces an earlier
+                verdict, which was reached while the source was there.
+A check that produced no verdict (the model timed out, or answered with
+something else) is reported as `failed` and writes nothing: no answer is not
+evidence, and must not release a row already found contradicted.
 
 Only `contradicted` changes anything downstream: every delivery path skips
 such rows (store.not_contradicted). Nothing is deleted or rewritten here. An
@@ -106,8 +112,8 @@ def window_for(chat, quote):
 
 
 def judge(window, memory, quote, llm, parse):
-    """One verdict from the model, made safe: an unknown verdict is
-    unsupported, and a contradiction stands only on grounded evidence."""
+    """One verdict from the model, made safe: anything but a known verdict
+    is `failed`, and a contradiction stands only on grounded evidence."""
     raw = parse(llm(PROMPT.format(window=window, memory=memory, quote=quote)))
     v = raw if isinstance(raw, dict) else {}
     verdict = v.get("verdict")
@@ -117,8 +123,8 @@ def judge(window, memory, quote, llm, parse):
     if verdict == "contradicted":
         if not decisions.grounded({"quote": evidence}, window):
             verdict, evidence = "unsupported", ""
-    elif verdict != "confirmed":
-        verdict = "unsupported"
+    elif verdict not in ("confirmed", "unsupported"):
+        verdict = "failed"
     return {"verdict": verdict, "evidence": evidence,
             "correction": correction.strip()}
 
@@ -142,19 +148,29 @@ def check(row, llm, parse, chats=None):
 
 
 def run(db, rows, llm, parse, write=True, log=None):
-    """Verify each row, write the verdicts, return them."""
+    """Verify each row, write the verdicts, return them.
+
+    Each verdict commits on its own: the next model call can take minutes,
+    and an open write would lock every other session out for all of it. The
+    write is conditional on the wording that was checked, since a session
+    may have rewritten the memory meanwhile."""
     out, chats = [], {}
     for row in rows:
         v = check(row, llm, parse, chats)
         out.append(v)
-        if write:
-            db.execute("UPDATE rfm_memories SET verified = ?, verified_at = ?"
-                       " WHERE id = ?", (v["verdict"], time.time(), v["id"]))
+        v["written"] = False
+        if write and v["verdict"] in store.VERDICTS:
+            keep = " AND verified IS NULL" \
+                if v["verdict"] == "source_gone" else ""
+            v["written"] = db.execute(
+                "UPDATE rfm_memories SET verified = ?, verified_at = ? "
+                f"WHERE id = ? AND content = ?{keep}",
+                (v["verdict"], time.time(), v["id"], row[1])).rowcount == 1
+            db.commit()
         if log:
             log({"op": "verify", "id": v["id"], "verdict": v["verdict"],
-                 "corrected": bool(v.get("correction"))})
-    if write:
-        db.commit()
+                 "corrected": bool(v.get("correction")),
+                 "written": v["written"]})
     return out
 
 
@@ -204,10 +220,15 @@ def main(argv=None):
             line += f"\n      evidence: {v['evidence'][:200]!r}"
         if v.get("correction"):
             line += f"\n      proposed: {v['correction'][:200]}"
+        if not args.dry_run and not v["written"]:
+            line += "\n      not written: " + (
+                "no verdict; run verify again" if v["verdict"] == "failed"
+                else "the earlier verdict stands" if v["verdict"] == "source_gone"
+                else "the memory changed during the check")
         print(line)
     db.close()
     print(json.dumps({"checked": len(verdicts), **counts,
-                      "written": not args.dry_run}))
+                      "written": sum(v["written"] for v in verdicts)}))
     return 0
 
 

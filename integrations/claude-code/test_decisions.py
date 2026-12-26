@@ -124,5 +124,21 @@ check("K counts sources: the third stays out", "other" not in words,
       str(words))
 check("latest first", words[0] == "near", str(words))
 
+# decide --save against a store embedded with another model.
+db = sqlite3.connect(DB)
+store.stamp_embedder(db, "another-model", 7)
+n = db.execute("SELECT count(*) FROM rfm_memories").fetchone()
+db.close()
+calls = []
+sweep.DB_PATH = DB
+U.embed = lambda text: [1.0, 0.0]
+sweep.llm = lambda prompt: calls.append(prompt) or "[]"
+rc = D.main([path, "--save"])
+db = sqlite3.connect(DB)
+check("another model's store is refused before any model call",
+      rc == 1 and not calls
+      and n == db.execute("SELECT count(*) FROM rfm_memories").fetchone())
+db.close()
+
 print(f"{'FAILED' if failures else 'OK'}: {len(failures)} failures")
 sys.exit(1 if failures else 0)

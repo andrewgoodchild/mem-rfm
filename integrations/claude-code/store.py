@@ -123,8 +123,8 @@ def project(cwd=None):
 
 
 def in_scope(scope):
-    """(sql, args): this scope plus everything unscoped, the rule _scope_sql
-    gives an explicit search. Case-folded here because a directory name and
+    """(sql, args): this scope plus everything unscoped, for every delivery
+    path and for an explicit scoped search. Case-folded here because a directory name and
     an agent's spelling of a repo name need not agree on case."""
     if not scope:
         return "scope IS NULL", ()
@@ -195,7 +195,22 @@ def _decode(value):
 
 def export_store(db, fh):
     """Every row of every table, rowids included: access order is what
-    'the latest access' means to the engine. Returns the rows written."""
+    'the latest access' means to the engine. Returns the rows written.
+
+    One read transaction covers all the tables. Other sessions keep writing
+    while this runs, and a summary row read before an access with a ledger
+    read after it would restore as a store that disagrees with itself."""
+    own = not db.in_transaction
+    if own:
+        db.execute("BEGIN")
+    try:
+        return _dump(db, fh)
+    finally:
+        if own:
+            db.rollback()
+
+
+def _dump(db, fh):
     n = 0
     fh.write(json.dumps({"format": FORMAT, "version": FORMAT_VERSION,
                          "schema": SCHEMA_VERSION,

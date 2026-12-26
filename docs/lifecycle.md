@@ -95,11 +95,11 @@ deleted or rewritten: an LLM retiring memories by comparing them with each
 other was wrong 13 of 21 times (Track 28), and a proposed correction is
 printed for the operator, never applied. A content update clears the
 verdict, so a stamp never outlives the wording it checked. Track 35 measured
-it on 100 mechanically falsified memories: precise (1 false contradiction in
-133 true memories) and blind to nearly half of what is wrong (57 of 100
-caught). So a `contradicted` verdict can be acted on and a `confirmed` one
-cannot be read as "true"; the pass retires a wrong rule about half the time
-the ledger never would. It is operator-invoked and prints every verdict.
+it on 100 mechanically falsified memories: few false alarms (1 of 133
+unaltered memories called contradicted) and blind to much of what is wrong (57
+of 100 not confirmed, only 31 of them marked contradicted and so hidden). So a `contradicted` verdict can be acted on and a `confirmed` one
+cannot be read as "true"; the pass hides about a third of the
+wrong rules the ledger never would. It is operator-invoked and prints every verdict.
 
 ## Getting the M
 
@@ -201,7 +201,7 @@ judgment improving sharply across model generations, with the newest
 models writing few, tested notes where an older one wrote hundreds, and a
 "record only failures" rule costing the strongest models the most. So the
 rule below holds for the models it was measured on; a retest on a current
-model is registered in `research/next-work.md`.
+model is registered as Track 38 in `bench-quality/RESULTS.md`, not yet run.
 
 Post-hoc capture over-produces — that's its known failure mode. Every
 vendor that auto-captured into a long-lived store retreated, and the ETH
