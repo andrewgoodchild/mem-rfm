@@ -125,6 +125,35 @@ def run(root):
     check("setup without claude stops before writing",
           rc == 1 and "HOST_BINARY_MISSING" in last and tree(home) == {}, str(tree(home)))
 
+    print("options reach the command, or are refused")
+    env, home = make_env(os.path.join(root, "opts"))
+    echo = stub_python(root, "echo")
+    with open(echo, "w") as f:
+        f.write('#!/bin/sh\nshift\necho "ARGS $*"\n')
+    _, last, _ = cli(env, "verify", "--dry-run", "--model", "m", "--ids", "1", "2",
+                     "--python", echo)
+    check("verify passes on --dry-run, --model and --ids",
+          last == "ARGS --dry-run --model m --ids 1 2", last)
+    _, last, _ = cli(env, "decide", "t.jsonl", "--save", "--scope", "s",
+                     "--python", echo)
+    check("decide passes on --save and --scope",
+          last == "ARGS t.jsonl --save --scope s", last)
+    rc, _, out = cli(env, "decide", "t.jsonl", "--save", "--dry-run", "--python", echo)
+    check("an option the command ignores is an error, not a silent write",
+          rc == 2 and "does not take --dry-run" in out, out)
+    os.makedirs(os.path.join(root, "bare"))
+    r = subprocess.run([sys.executable, "-c",
+                        "import sqlite3, sys; sys.path[:0] = sys.argv[1:]; "
+                        "import mem_rfm_cli as c, rfm, store; "
+                        "d = sqlite3.connect('local.db'); rfm.register(d); "
+                        "store.ensure(d); d.commit(); "
+                        "sys.exit(c.main(['export', 'out.jsonl']))",
+                        HERE, os.path.join(HERE, "..", "..")],
+                       cwd=os.path.join(root, "bare"), capture_output=True,
+                       text=True, env={**env, "RFM_MEMORY_DB": "local.db"})
+    check("a bare RFM_MEMORY_DB filename works", r.returncode == 0,
+          r.stderr[-200:])
+
     print("fresh home")
     env, home = make_env(os.path.join(root, "b"))
     rc, last, out = cli(env, "doctor", "--python", py, "--no-preflight")

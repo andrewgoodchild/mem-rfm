@@ -108,7 +108,69 @@ n = db.execute("SELECT count(*) FROM rfm_memories").fetchone()[0]
 kept = db.execute("SELECT id FROM rfm_memories WHERE id = 1").fetchone()
 check("cap: evicts to max_entries, keeps the earner",
       n == 3 and kept is not None, f"n={n}")
+
+# 5b. Recency cannot evict a proven memory: old and useful outlasts recent
+# rows that never earned anything.
+import time  # noqa: E402
+db = fresh()
+db.execute("INSERT INTO rfm_memories (content, created_at, last_access, "
+           "access_count, value_score, outcome_count) "
+           "VALUES ('old and proven', 1000.0, 1000.0, 1, 0.2, 1)")
+for i in range(3):
+    db.execute("INSERT INTO rfm_memories (content, created_at, last_access, "
+               "access_count, sightings) VALUES (?, ?, ?, 50, 1)",
+               (f"recent noise {i}", time.time() - 5, time.time() - 1))
+db.commit()
+scores = dict(db.execute("SELECT id, rfm_score(id) FROM rfm_memories"))
+sweep.evict(db)
+left = {r[0] for r in db.execute("SELECT id FROM rfm_memories")}
+check("cap: a proven memory outlasts higher-scoring noise",
+      1 in left and len(left) == 3 and scores[1] == min(scores.values()),
+      str(scores))
 sweep.CONFIG["max_entries"], sweep.CONFIG["evict_grace_hours"] = old_cap, old_grace
+
+# 5c. The checkpoint, and the sweep's own model calls.
+import re  # noqa: E402
+import tempfile  # noqa: E402
+home = tempfile.mkdtemp(prefix="rfm-sweephome-")
+real_home, os.environ["HOME"] = os.environ.get("HOME"), home
+real = (sweep.STATE, sweep.sweep_one, sweep.DB_PATH, sys.argv)
+sweep.DB_PATH = os.path.join(home, ".store", "s.db")
+sweep.STATE = os.path.join(home, "state.json")
+projects = os.path.join(home, ".claude", "projects")
+
+
+def transcript(folder, name):
+    os.makedirs(os.path.join(projects, folder), exist_ok=True)
+    p = os.path.join(projects, folder, name)
+    open(p, "w").close()
+    return p
+
+
+ours = re.sub(r"[^A-Za-z0-9]", "-", os.path.dirname(sweep.DB_PATH))
+transcript("-work", "a.jsonl")
+read = []
+
+
+def slow_sweep(db, tp):
+    read.append(os.path.basename(tp))
+    if len(read) == 1:              # while the first run is still going
+        transcript("-work", "b.jsonl")
+        transcript(ours, "judge-call.jsonl")
+
+
+sweep.sweep_one, sys.argv = slow_sweep, ["sweep.py"]
+sweep.main()
+sweep.main()
+check("a transcript written during a sweep is read by the next",
+      "b.jsonl" in read, str(read))
+check("the sweep's own model calls are never read",
+      "judge-call.jsonl" not in read, str(read))
+check("the sweep may download the embedder; only the hook may not",
+      sweep._similarity.LOCAL_ONLY is False)
+sweep.STATE, sweep.sweep_one, sweep.DB_PATH, sys.argv = real
+if real_home is not None:
+    os.environ["HOME"] = real_home
 
 # 6. The conditioned outcome mapping (the C4 guarantee, pure).
 o = sweep.outcome_of

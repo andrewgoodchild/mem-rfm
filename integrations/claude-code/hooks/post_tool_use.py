@@ -226,8 +226,9 @@ def main():
     failed = payload.get("hook_event_name") == "PostToolUseFailure"
     body = (str(payload.get("error") or "") if failed
             else response_text(payload.get("tool_response")))
-    session = (harnesses.payload_field(harnesses.current(), "session", payload)
-               or "?")[:8]
+    # Names a state file, so nothing that could be a path survives.
+    session = re.sub(r"[^A-Za-z0-9_-]", "_", str(harnesses.payload_field(
+        harnesses.current(), "session", payload) or "unknown"))[:8]
 
     # JIT retrieval first: if the condition just fired and a stored memory
     # matches, surface it now. Takes the tool-call's additionalContext when

@@ -27,6 +27,10 @@ jobs:
       - run: python integrations/claude-code/test_store.py
       - run: python integrations/claude-code/test_decisions.py
       - run: python integrations/claude-code/test_verify.py
+      - run: python integrations/claude-code/test_jit.py
+      - run: python integrations/claude-code/test_mod_bridge.py
+      - run: python integrations/claude-code/test_sweep.py
+      - run: python integrations/claude-code/test_log_stats.py
       - run: python integrations/claude-code/hooks/test_acted_on.py
       - run: python integrations/claude-code/hooks/test_outcomes.py
       - run: python integrations/claude-code/hooks/test_perturn.py

@@ -244,10 +244,15 @@ Stated plainly, because they bound every number above:
   budget bound of 8–21 pairs; a 20-session yardstick (Track 15) measured
   the within-condition noise these are read against, and claims rest on
   sign consistency, not per-pair effect sizes.
-- **Causal benefit was tested only on coding workloads.** The successor
-  venues where the environment does not already persist the knowledge
-  (preferences — PrefEval; organizational/tribal — MEMTRACK, Track 20)
-  are measured at the retrieval layer, not yet with a live causal A/B.
+- **Causal benefit is shown in few venues, each of them narrow.** Three live
+  comparisons favour memory: organizational questions behind a budgeted query
+  tool (Track 22; not significant on a stronger model), decisions that live
+  only in past chats (Tracks 29 and 30; this project's own adapter, one
+  model), and CL-Bench's database task (Track 36; full history in context beat
+  it on reward and cost). None has been replicated independently, and the
+  official SDE-bench run is registered but not scored (Track 34). Preferences
+  (PrefEval, PersonalizationV4) are measured as retrieval and answering from
+  stored chats, not as a live loop.
 - **Two of the four dialog datasets lack natural agent identities and
   ordering**, so agent assignment and stream order were simulated
   (round-robin and a seeded shuffle). Disclosed in the protocol. STAR has

@@ -93,8 +93,9 @@ def claude_json():
 
 
 def db_path():
-    return os.path.expanduser(os.environ.get("RFM_MEMORY_DB",
-                                             "~/.sqlite-rfm/claude-code.db"))
+    # Absolute, so a bare RFM_MEMORY_DB=local.db still has a directory.
+    return os.path.abspath(os.path.expanduser(os.environ.get(
+        "RFM_MEMORY_DB", "~/.sqlite-rfm/claude-code.db")))
 
 
 def backup(path):
@@ -356,6 +357,14 @@ def portable(command, path):
     return 0
 
 
+# Which options each command acts on. Anything else is refused: `verify
+# --dry-run` used to be accepted, dropped, and followed by the writes.
+OPTIONS = {"setup": {"dry_run", "no_preflight"}, "doctor": {"no_preflight"},
+           "decide": {"save", "scope"},
+           "verify": {"all", "ids", "model", "dry_run"}}
+TAKES_FILE = ("export", "import", "decide")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command",
@@ -364,7 +373,7 @@ def main(argv=None):
     ap.add_argument("file", nargs="?",
                     help="export/import: the JSONL file; decide: a transcript")
     ap.add_argument("--dry-run", action="store_true",
-                    help="setup: print every change, write nothing")
+                    help="setup, verify: print every change, write nothing")
     ap.add_argument("--python", default=os.environ.get("RFM_PYTHON") or default_python(),
                     help="interpreter for the server and hooks "
                          "(default: this checkout's .venv)")
@@ -372,9 +381,21 @@ def main(argv=None):
                     help="decide: store the memories (default: print them)")
     ap.add_argument("--all", action="store_true",
                     help="verify: re-check rows already verified")
+    ap.add_argument("--scope", default=None,
+                    help="decide: scope to save under (default: this repository)")
+    ap.add_argument("--ids", nargs="+", type=int, default=None,
+                    help="verify: only these memories")
+    ap.add_argument("--model", default=None,
+                    help="verify: judge model (default: sweep-config.json's)")
     ap.add_argument("--no-preflight", action="store_true",
                     help="skip the smoke test (it loads the embedder)")
     args = ap.parse_args(argv)
+    for opt in ("dry_run", "save", "all", "scope", "ids", "model",
+                "no_preflight"):
+        if getattr(args, opt) and opt not in OPTIONS.get(args.command, ()):
+            ap.error(f"{args.command} does not take --{opt.replace('_', '-')}")
+    if args.file and args.command not in TAKES_FILE:
+        ap.error(f"{args.command} does not take a FILE")
     args.python = os.path.abspath(args.python)
     if args.command in ("export", "import"):
         if not args.file:
@@ -385,10 +406,14 @@ def main(argv=None):
             ap.error("decide needs a transcript FILE")
         return subprocess.call([args.python,
                                 os.path.join(HERE, "decisions.py"), args.file]
-                               + (["--save"] if args.save else []))
+                               + (["--save"] if args.save else [])
+                               + (["--scope", args.scope] if args.scope else []))
     if args.command == "verify":
         return subprocess.call([args.python, os.path.join(HERE, "verify.py")]
-                               + (["--all"] if args.all else []))
+                               + (["--all"] if args.all else [])
+                               + (["--dry-run"] if args.dry_run else [])
+                               + (["--model", args.model] if args.model else [])
+                               + (["--ids", *map(str, args.ids)] if args.ids else []))
     if args.command == "reembed":
         # In the venv: the embedder is not stdlib, and server.py owns it.
         return subprocess.call([args.python, SERVER, "--reembed"])

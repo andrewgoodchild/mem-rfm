@@ -111,27 +111,13 @@ def staged_review_note():
             "awaiting review — run /memory-review before other work."), n
 
 
-def main():
-    hook_input = read_hook_input()
-    # Sidecar first — it must be written for BOTH arms, before any of the
-    # early-exits below (including hooks-off: it records which transcript
-    # belongs to which ab session and writes NOTHING into the session, so
-    # the ablation's idle arm stays joinable without being touched).
-    write_sidecar(hook_input)
-    # RFM_HOOKS_OFF=1: run with the hooks otherwise inert — the
-    # attachment-tax ablation (REVALIDATION.md Track 4) needs an arm where
-    # the MCP server is attached but nothing else happens.
-    if os.environ.get("RFM_HOOKS_OFF") == "1":
-        return
-    # A/B gating: when an experiment is running (ab/ab-claude sets
-    # RFM_AB_ARM), inject only in the rfm arm so the control stays clean.
-    if os.environ.get("RFM_AB_ARM", "rfm") != "rfm":
-        sys.exit(0)
-    # The review nudge does not need the DB: staging can precede the first
-    # memory_save (session_end writes the pending file directly).
-    note, staged = staged_review_note()
-    rows = []
-    if os.path.exists(DB_PATH):
+def top_memories(hook_input):
+    """The rows to inject: [(id, content, score, created_at)]. A store that
+    is locked or damaged costs this session its memories, not its hook."""
+    if not os.path.exists(DB_PATH):
+        return []
+    db = None
+    try:
         db = sqlite3.connect(DB_PATH)
         rfm.register(db)
         store.ensure(db)
@@ -160,12 +146,40 @@ def main():
         # stays put. Unscoped rows go everywhere.
         scoped, scope_args = store.in_scope(store.project(
             harnesses.payload_field(harnesses.current(), "cwd", hook_input)))
-        rows = db.execute(
+        return db.execute(
             "SELECT id, content, rfm_score(id) AS s, created_at FROM rfm_memories "
             "WHERE NOT (outcome_count > 0 AND value_score < 0) "
             f"AND {store.released()} AND {store.not_contradicted()} "
             f"AND {scoped} "
             "ORDER BY s DESC LIMIT ?", (*scope_args, TOP_K)).fetchall()
+    except sqlite3.Error as e:
+        _log({"op": "injection_failed", "error": str(e)})
+        return []
+    finally:
+        if db is not None:
+            db.close()
+
+
+def main():
+    hook_input = read_hook_input()
+    # Sidecar first — it must be written for BOTH arms, before any of the
+    # early-exits below (including hooks-off: it records which transcript
+    # belongs to which ab session and writes NOTHING into the session, so
+    # the ablation's idle arm stays joinable without being touched).
+    write_sidecar(hook_input)
+    # RFM_HOOKS_OFF=1: run with the hooks otherwise inert — the
+    # attachment-tax ablation (REVALIDATION.md Track 4) needs an arm where
+    # the MCP server is attached but nothing else happens.
+    if os.environ.get("RFM_HOOKS_OFF") == "1":
+        return
+    # A/B gating: when an experiment is running (ab/ab-claude sets
+    # RFM_AB_ARM), inject only in the rfm arm so the control stays clean.
+    if os.environ.get("RFM_AB_ARM", "rfm") != "rfm":
+        sys.exit(0)
+    # The review nudge does not need the DB: staging can precede the first
+    # memory_save (session_end writes the pending file directly).
+    note, staged = staged_review_note()
+    rows = top_memories(hook_input)
     lines, used, truncated = [], 0, []
     budget = CHAR_BUDGET - len(note)  # the note spends injection budget too
     for i, (mid, content, _s, created) in enumerate(rows):

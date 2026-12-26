@@ -43,11 +43,15 @@ K = int(os.environ.get("RFM_PERTURN_K", "2"))
 FLOOR = float(os.environ.get("RFM_PERTURN_FLOOR", "0.35"))
 EMBEDDER_ID = os.environ.get(
     "RFM_EMBEDDER", "sentence-transformers/all-MiniLM-L6-v2")
-MAX_TOKENS = 256
+# Must match server.py's: both write to and rank against the same vectors.
+MAX_TOKENS = int(os.environ.get("RFM_MAX_TOKENS", "256"))
 CHAR_BUDGET = 1200
 GROUP = os.environ.get("RFM_PERTURN_GROUP") == "1"
 BUDGET = int(os.environ.get("RFM_PERTURN_BUDGET",
                             2400 if GROUP else CHAR_BUDGET))
+# server.py's rule for a repeat retrieval: seconds within which it is not a
+# second access.
+ACCESS_WINDOW = float(os.environ.get("RFM_ACCESS_WINDOW", "60"))
 LOG_ENABLED, LOG = log_env.resolve_log(
     os.environ.get("RFM_LOG", "1"), os.path.dirname(DB_PATH))
 
@@ -166,7 +170,21 @@ def grouped(scored):
                   key=lambda r: -r[4])
 
 
+def rendered(top):
+    """[(row, line)] for the rows that fit in BUDGET, in order."""
+    used, out = 0, []
+    for row in top:
+        line = transcripts.line_head(row[2], row[4]) + sanitize(row[3])
+        if used + len(line) > BUDGET:
+            break
+        out.append((row, line))
+        used += len(line) + 1
+    return out
+
+
 def retrieve(prompt, cwd=None):
+    """The rows to show for this prompt, best first. Only these record an
+    access: a memory the budget cut was never used."""
     import sqlite3
     import rfm
     qvec = embed(prompt)
@@ -211,8 +229,13 @@ def retrieve(prompt, cwd=None):
     else:
         top = [t for t in scored if t[1] >= FLOOR][:K]
 
+    top = [row for row, _line in rendered(top)]
+    now = time.time()
     for row in top:
-        db.execute("SELECT rfm_record_access(?)", (row[2],))
+        last = db.execute("SELECT last_access FROM rfm_memories WHERE id = ?",
+                          (row[2],)).fetchone()[0]
+        if last is None or now - last >= ACCESS_WINDOW:
+            db.execute("SELECT rfm_record_access(?)", (row[2],))
     db.commit()
     db.close()
     return top
@@ -236,19 +259,16 @@ def main():
     if not prompt.strip():
         return
     session = (harnesses.payload_field(harness, "session", payload) or "?")[:8]
-    top = retrieve(prompt, harnesses.payload_field(harness, "cwd", payload))
+    import sqlite3
+    try:
+        top = retrieve(prompt, harnesses.payload_field(harness, "cwd", payload))
+    except sqlite3.Error as e:      # locked or damaged: a turn without memory
+        _log({"op": "perturn_failed", "session": session, "error": str(e)})
+        return
     _log({"op": "perturn_retrieval", "session": session,
           "injected": [row[2] for row in top],
           "sims": [round(row[1], 3) for row in top]})
-    if not top:
-        return
-    used, lines = 0, []
-    for _score, _sim, mid, content, created, _source in top:
-        line = transcripts.line_head(mid, created) + sanitize(content)
-        if used + len(line) > BUDGET:
-            break
-        lines.append(line)
-        used += len(line) + 1
+    lines = [line for _row, line in rendered(top)]
     if not lines:
         return
     marker = f"[rfm-memory:{os.environ.get('RFM_AB_SESSION', 'standalone')}]"

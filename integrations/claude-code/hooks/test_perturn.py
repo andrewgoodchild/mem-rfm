@@ -110,6 +110,24 @@ acc = db.execute("SELECT access_count FROM rfm_memories WHERE id=1").fetchone()[
 db.close()
 check("access recorded on surfaced memory", acc == 1, f"access={acc}")
 
+ups.retrieve("gluten options in Rome")
+db = sqlite3.connect(os.environ["RFM_MEMORY_DB"])
+acc = db.execute("SELECT access_count FROM rfm_memories WHERE id=1").fetchone()[0]
+db.close()
+check("a repeat inside RFM_ACCESS_WINDOW is not a second use", acc == 1,
+      f"access={acc}")
+
+# 6b. A memory the budget cut was never shown, so it was never used.
+store([("gluten " + "x" * 900, VECS["gluten"], 2, 0.5, 5),
+       ("gluten " + "y" * 900, VECS["gluten"], 2, 0.0, 0)])
+top = ups.retrieve("gluten in Rome")
+db = sqlite3.connect(os.environ["RFM_MEMORY_DB"])
+acc = [r[0] for r in db.execute(
+    "SELECT access_count FROM rfm_memories ORDER BY id")]
+db.close()
+check("a memory past the budget records no access",
+      len(top) == 1 and acc == [1, 0], str(acc))
+
 # 7. K cap honored.
 os.environ["RFM_PERTURN_K"] = "1"
 ups.K = 1

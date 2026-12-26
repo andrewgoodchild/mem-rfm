@@ -80,7 +80,9 @@ def flatten(content, close_tag="</memories>"):
     function sanitizes content at write time (server, sweep)."""
     flat = "".join(ch if ch.isprintable() else " " for ch in str(content))
     flat = flat.replace("[rfm-memory:", "[rfm-memory ")
-    flat = flat.replace(close_tag, "(/" + close_tag[2:-1] + ")")
+    # Any case: a model reads </MEMORIES> as the close tag too.
+    flat = re.sub(re.escape(close_tag), "(/" + close_tag[2:-1] + ")", flat,
+                  flags=re.I)
     return " ".join(flat.split())
 
 

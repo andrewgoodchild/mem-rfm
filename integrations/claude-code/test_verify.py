@@ -127,9 +127,38 @@ v = V.judge("the window text", "m", "q",
 check("ungrounded contradiction becomes unsupported",
       v["verdict"] == "unsupported" and v["evidence"] == "")
 v = V.judge("w", "m", "q", lambda p: '{"verdict": "banana"}', parse)
-check("unknown verdict is unsupported", v["verdict"] == "unsupported")
+check("an unknown verdict is a failed check", v["verdict"] == "failed")
 v = V.judge("w", "m", "q", lambda p: "no json at all", parse)
-check("garbage is unsupported", v["verdict"] == "unsupported")
+check("so is garbage", v["verdict"] == "failed")
+
+
+def verdict_of(mid):
+    return db.execute("SELECT verified FROM rfm_memories WHERE id = ?",
+                      (mid,)).fetchone()[0]
+
+
+v = V.run(db, V.select(db, [ids[0]]), lambda p: "", parse)[0]
+check("a timeout leaves a contradicted row contradicted",
+      not v["written"] and verdict_of(ids[0]) == "contradicted")
+
+
+def edits_meanwhile(prompt):
+    w = sqlite3.connect(DB, timeout=0.2)
+    w.execute("UPDATE rfm_memories SET content = 'The client retries 5 times.',"
+              " verified = NULL WHERE id = ?", (ids[1],))
+    w.commit()
+    w.close()
+    return REPLIES["9 times"]
+
+
+# Two rows, so the second model call runs after the first verdict's write:
+# edits_meanwhile also fails if that write still holds the lock.
+v = V.run(db, V.select(db, [ids[0], ids[1]]), edits_meanwhile, parse)[1]
+check("a verdict on the old wording is not stamped on the new",
+      not v["written"] and verdict_of(ids[1]) is None)
+db.execute("UPDATE rfm_memories SET verified = 'contradicted' WHERE id = ?",
+           (ids[0],))
+db.commit()
 
 # The delivery gate.
 gate = store.not_contradicted()
@@ -145,6 +174,10 @@ del os.environ["RFM_VERIFY_GATE"]
 os.remove(path)
 v = V.check((ids[1], "x", "make it nine retries", rows[ids[1]][3]), llm, parse)
 check("a deleted transcript is source_gone", v["verdict"] == "source_gone")
+V.run(db, V.select(db, [ids[0], ids[1]]), llm, parse)
+check("source_gone is recorded where nothing was, and never over a verdict",
+      verdict_of(ids[1]) == "source_gone"
+      and verdict_of(ids[0]) == "contradicted")
 
 # A content change clears the verdict (the stamp must not outlive its claim).
 db.execute("UPDATE rfm_memories SET verified = 'confirmed', verified_at = 1 "

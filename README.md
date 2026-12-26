@@ -14,7 +14,11 @@ behind a budgeted query tool (95 of 113 correct against 80, p = 0.001,
 on the model that had headroom), and decisions that live only in past
 developer chats, where forming those chats into stated rules cut the
 corrections an agent needed from 1.22 to about 0.5 per task (SDE-bench,
-this project's own adapter, one model, not yet replicated).
+this project's own adapter, one model, not yet replicated). And it has to
+beat the plain alternative: on a 40-question database task (CL-Bench) memory
+lifted reward from 0.37 to 0.63 over a stateless agent, but keeping the full
+history in context reached 0.74 at half the cost, because that run still fit
+in the window.
 
 The working part is formation: turning a session into the decisions it
 reached, with their exact values. `mem_rfm_cli.py decide TRANSCRIPT`
@@ -88,9 +92,9 @@ contradicts it. The last gate is the newest. `mem_rfm_cli.py verify`
 re-reads the transcript a formed memory came from and marks it confirmed,
 contradicted or unsupported, because a rule is rarely acted on through a
 command and the ledger never sees it (Track 31). Track 35 measured the
-verdicts: `contradicted` is worth acting on (one false alarm in 133 true
-memories), `confirmed` is not proof (57 of 100 falsified memories were
-caught), so only `contradicted` gates delivery.
+verdicts: `contradicted` raises few false alarms (1 of 133 unaltered
+memories), so it alone gates delivery, but it is no net: of 100 falsified
+memories it hid 31, called 26 unsupported and confirmed 43.
 
 There is also an **ungated alternative** to the review step. `sweep.py`
 runs continuously, from cron or a hook, doing one cheap LLM extraction
@@ -179,7 +183,7 @@ to 31), and it rarely sees memories that state a decision rather than a
 command (11% of runs, Track 31).
 
 Every number, every pre-registered prediction, the buys table, the
-acquisition measurement, and the full 16-row registered results table
+acquisition measurement, and the full registered results table
 are in **[findings.md](https://github.com/andrewgoodchild/mem-rfm/blob/main/docs/findings.md)**; the complete per-track ledger
 is `bench-quality/RESULTS.md`.
 
@@ -197,7 +201,12 @@ product.
 key; the store is a local file and the embedding model runs locally. The
 exceptions are opt-in: the continuous formation sweep and its outcome
 judge call a cheap LLM, which means transcript excerpts go wherever that
-model runs, and `mem_rfm_cli.py decide` sends the transcript you point it at. Default ranking never calls an LLM.
+model runs; `mem_rfm_cli.py decide` sends the transcript you point it at;
+`mem_rfm_cli.py verify` sends each checked memory with the part of the
+transcript it came from; and `RFM_PERTURN_JUDGE=1` sends your prompt with the
+candidate memories. Transcript text is sent as it is: credentials are redacted
+when a memory is stored, not before a model call. Default ranking never calls
+an LLM.
 
 ## Installation
 
@@ -217,6 +226,7 @@ db.execute("INSERT INTO rfm_memories (content, created_at) VALUES (?, ?)",
            ("pytest needs `-p no:randomly` in this repo", time.time()))
 db.execute("SELECT rfm_record_access(1)")        # we retrieved it
 db.execute("SELECT rfm_record_outcome(1, 1.0)")  # it helped
+db.commit()                                      # or none of it is kept
 print(db.execute("SELECT rfm_score(1)").fetchone()[0])   # 0.866...
 ```
 
@@ -257,7 +267,7 @@ whether it is working for you. **[Full API and configuration →](https://github
 | [methodology.md](https://github.com/andrewgoodchild/mem-rfm/blob/main/docs/methodology.md) | pre-registration, corrections, known limits |
 | [team-memory.md](https://github.com/andrewgoodchild/mem-rfm/blob/main/docs/team-memory.md) | the team exploration, and why it stopped |
 
-Also: `PROTOCOL.md` (pre-registrations, amendments 1–18),
+Also: `PROTOCOL.md` (pre-registrations, amendments 1–19),
 `bench-quality/live-ab/REVALIDATION.md` (the registered live tracks), and
 `bench-quality/RESULTS.md` (the complete ledger).
 

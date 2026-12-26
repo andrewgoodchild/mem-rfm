@@ -81,7 +81,20 @@ def main():
 
     ops = Counter(r["op"] for r in recs)
     searches = [r for r in recs if r["op"] == "search"]
-    feedback = [r for r in recs if r["op"] == "feedback" and "error" not in r]
+    # Every path that writes an outcome, not only the tool: session_end (and
+    # the mod) infer them, and the sweep judges them.
+    outcomes = [r for r in recs
+                if (r["op"] == "feedback" and "error" not in r)
+                or r["op"] == "outcome_inferred"
+                or (r["op"] == "sweep_judge" and r.get("outcome") is not None)]
+    # Every path that shows a memory, for the same reason.
+    shown = [r["id"] for s in searches for r in s["results"]]
+    n_search = len(shown)
+    for r in recs:
+        if r["op"] in ("injection", "perturn_retrieval"):
+            shown += r.get("injected", [])
+        elif r["op"] == "jit_injection":
+            shown.append(r["id"])
 
     span = (recs[-1]["t"] - recs[0]["t"]) / 86400
     print(f"=== {args.path} ===")
@@ -91,28 +104,30 @@ def main():
     print("  " + "  ".join(f"{k}={v}" for k, v in sorted(ops.items())))
 
     # ---- 1. loop closure -------------------------------------------------
-    returned = sum(len(s["results"]) for s in searches)
     print("\n--- loop closure ---")
-    if not returned:
-        print("  no memories returned yet")
+    if not shown:
+        print("  no memories shown yet")
     else:
-        rate = len(feedback) / returned
-        print(f"  memories returned by search : {returned}")
-        print(f"  outcomes recorded           : {len(feedback)}"
-              f"  ({rate:.1%} of returned)")
-        pos = sum(1 for f in feedback if f.get("helped"))
-        if feedback:
-            print(f"  positive / negative         : {pos} / "
-                  f"{len(feedback) - pos}")
+        rate = len(outcomes) / len(shown)
+        print(f"  memories shown              : {len(shown)}"
+              f"  (search {n_search}, hooks {len(shown) - n_search})")
+        by_op = Counter(r["op"] for r in outcomes)
+        print(f"  outcomes recorded           : {len(outcomes)}"
+              f"  ({rate:.1%} of shown)"
+              + "".join(f"  {k}={v}" for k, v in sorted(by_op.items())))
+        pos = sum(1 for f in outcomes if f.get("outcome", 0) > 0)
+        neg = sum(1 for f in outcomes if f.get("outcome", 0) < 0)
+        if outcomes:
+            print(f"  positive / negative         : {pos} / {neg}")
         if rate == 0:
-            print("  OPEN LOOP — no feedback has ever been recorded. The value")
+            print("  OPEN LOOP — no outcome has ever been recorded. The value")
             print("  axis is inert; this is similarity search with a decay")
             print("  term. Every outcome-based finding in docs/findings.md")
-            print("  is inapplicable to this store until feedback arrives.")
+            print("  is inapplicable to this store until outcomes arrive.")
         elif rate < 0.05:
-            print("  SPARSE — under 5% of retrievals get an outcome. The value")
+            print("  SPARSE — under 5% of memories shown get an outcome. The value")
             print("  axis is mostly running on the neutral prior.")
-        if feedback and pos == len(feedback):
+        if outcomes and pos == len(outcomes):
             print("  NOTE: every outcome is positive. A signal with no negative")
             print("  cases cannot demote anything, which is most of the point.")
 
@@ -157,23 +172,22 @@ def main():
             print("  plain cosine ranking over this window.")
 
     # ---- per-memory ------------------------------------------------------
-    hits = Counter()
+    hits = Counter(shown)
     fb = defaultdict(lambda: [0, 0])
-    for s in searches:
-        for r in s["results"]:
-            hits[r["id"]] += 1
-    for f in feedback:
-        fb[f["id"]][0 if f.get("helped") else 1] += 1
+    for f in outcomes:
+        if f.get("outcome"):
+            fb[f["id"]][0 if f["outcome"] > 0 else 1] += 1
+    rated = {f["id"] for f in outcomes}
     if hits:
-        print("\n--- most retrieved ---")
-        print("  id   retrieved  +ve  -ve")
+        print("\n--- most shown ---")
+        print("  id       shown  +ve  -ve")
         for mid, n in hits.most_common(10):
             p, m = fb[mid]
             print(f"  {mid:<5}{n:>9}{p:>5}{m:>5}")
 
-    never = [mid for mid, (p, m) in fb.items() if p + m == 0]
+    never = [mid for mid in hits if mid not in rated]
     if never:
-        print(f"\n  {len(never)} memories retrieved but never rated")
+        print(f"\n  {len(never)} memories shown but never given an outcome")
 
     # ---- 4. exposure funnel -----------------------------------------------
     ends = [r for r in recs if r["op"] == "session_end" and r.get("readable")]
@@ -181,12 +195,12 @@ def main():
         in_play = sum(r.get("in_play", 0) for r in ends)
         mentioned = sum(r.get("mentioned", 0) for r in ends)
         acted = sum(r.get("acted", 0) for r in ends)
-        outcomes = sum(r.get("outcomes", 0) for r in ends)
+        earned = sum(r.get("outcomes", 0) for r in ends)
         print("\n--- exposure funnel (per memory shown, over "
               f"{len(ends)} sessions) ---")
         print(f"  shown      : {in_play}")
         for name, n in (("mentioned", mentioned), ("acted on", acted),
-                        ("outcome", outcomes)):
+                        ("outcome", earned)):
             print(f"  {name:<11}: {n:>5}  ({n / max(in_play, 1):.0%} of shown)")
         if in_play and not mentioned and all("mentioned" in r for r in ends):
             print("  Nothing shown was ever referred to. Either the memories")

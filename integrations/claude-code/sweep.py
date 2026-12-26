@@ -38,8 +38,9 @@ import transcripts        # noqa: E402
 import log_env            # noqa: E402
 
 CONFIG = json.load(open(os.path.join(HERE, "sweep-config.json")))
-DB_PATH = os.path.expanduser(
-    os.environ.get("RFM_MEMORY_DB", "~/.sqlite-rfm/claude-code.db"))
+# Absolute, so a bare RFM_MEMORY_DB=local.db still has a directory.
+DB_PATH = os.path.abspath(os.path.expanduser(
+    os.environ.get("RFM_MEMORY_DB", "~/.sqlite-rfm/claude-code.db")))
 STATE = os.path.join(os.path.dirname(DB_PATH), "sweep-state.json")
 # The same RFM_LOG / RFM_LOG_CONTENT contract as the server and hooks:
 # RFM_LOG=0 means nothing is written, and content fields are redacted.
@@ -52,7 +53,7 @@ def _log(fields):
     if not LOG_ENABLED:
         return
     try:
-        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        os.makedirs(os.path.dirname(LOG) or ".", exist_ok=True)
         with open(LOG, "a") as f:
             f.write(json.dumps({"t": round(time.time(), 3), **fields}) + "\n")
     except OSError:
@@ -320,6 +321,10 @@ def judge_in_play(db, sess, fired, src):
     # (Track 18's vacuous P3 — wrong content, dead signatures, silent
     # skips). A similarity match also recovers the full text that
     # injection truncation cut from the transcript line.
+    #
+    # Outcomes are written after the last model call, not between them: an
+    # open write would lock every other session out while the model thinks.
+    outcomes = []
     rows = db.execute("SELECT id, content FROM rfm_memories").fetchall()
     for _tid, (tcontent, first_idx) in sess.exposures.items():
         target, _sim = best_match(tcontent, rows)
@@ -349,11 +354,19 @@ def judge_in_play(db, sess, fired, src):
               "condition_present": bool(v.get("condition_present")),
               "verdict": v.get("verdict"), "outcome": outcome, "src": src})
         if outcome is not None:
-            db.execute("SELECT rfm_record_access(?)", (target,))
-            db.execute("SELECT rfm_record_outcome(?, ?)", (target, outcome))
+            outcomes.append((target, outcome))
+    for target, outcome in outcomes:
+        db.execute("SELECT rfm_record_access(?)", (target,))
+        db.execute("SELECT rfm_record_outcome(?, ?)", (target, outcome))
 
 
 def evict(db):
+    """Hold the store at its cap, lowest rfm_score first, except that a
+    memory with a positive outcome record goes only when nothing else is
+    left: rfm_prunable's guard, which recency would otherwise outvote.
+    Quarantined rows get no earlier turn than their score gives them: in a
+    full store that would evict every new lesson before its second sighting,
+    and formation would stop."""
     cap = CONFIG["max_entries"]
     n = db.execute("SELECT count(*) FROM rfm_memories").fetchone()[0]
     if n <= cap:
@@ -361,7 +374,8 @@ def evict(db):
     grace = time.time() - CONFIG["evict_grace_hours"] * 3600
     rows = db.execute(
         "SELECT id, rfm_score(id) AS s FROM rfm_memories "
-        "WHERE created_at < ? ORDER BY s ASC LIMIT ?",
+        "WHERE created_at < ? "
+        "ORDER BY (outcome_count > 0 AND value_score > 0), s ASC LIMIT ?",
         (grace, n - cap)).fetchall()
     for mid, s in rows:
         db.execute("DELETE FROM rfm_memories WHERE id = ?", (mid,))
@@ -395,15 +409,25 @@ def sweep_one(db, tp):
         touched = set()
         for mem in mems:
             admit(db, mem, cmds, src, exposed, touched, fired, project)
+        db.commit()             # judge_in_play calls the model next
     judge_in_play(db, sess, fired, src)
     evict(db)
     db.commit()
 
 
 def discover(since):
+    """Transcripts touched after `since`, oldest first, without our own:
+    llm() runs `claude -p` in the store's directory, and Claude Code files
+    each of those calls as a session there. They hold memories and prompts
+    about memories, so reading them would be the store feeding on itself."""
     root = os.path.expanduser("~/.claude/projects")
+    cwd = os.path.dirname(DB_PATH)
+    ours = {re.sub(r"[^A-Za-z0-9]", "-", d)
+            for d in (cwd, os.path.realpath(cwd))}
     out = []
     for tp in glob.glob(os.path.join(root, "*", "*.jsonl")):
+        if os.path.basename(os.path.dirname(tp)) in ours:
+            continue
         if os.path.getmtime(tp) > since:
             out.append(tp)
     return sorted(out, key=os.path.getmtime)
@@ -413,9 +437,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--replay", help="file listing transcript paths, in order")
     a = ap.parse_args()
+    # Importing session_end set this for its 30 s hook. The sweep has the
+    # time, and is where a first-run download is meant to happen.
+    _similarity.LOCAL_ONLY = False
+    # The next run reads from here, not from when this one ends: a session
+    # still being written while the sweep runs must be seen again.
+    started = time.time()
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     db = sqlite3.connect(DB_PATH, timeout=15.0)
     ensure_schema(db)
+    db.commit()                 # it may have stamped rows; release the lock
     if a.replay:
         paths = [l.strip() for l in open(a.replay) if l.strip()]
     else:
@@ -440,7 +471,7 @@ def main():
             print(f"  {i}/{len(paths)}", flush=True)
     if not a.replay:
         with open(STATE, "w") as f:
-            json.dump({"last": time.time()}, f)
+            json.dump({"last": started}, f)
     n = db.execute("SELECT count(*) FROM rfm_memories").fetchone()[0]
     print(f"sweep done: store has {n} memories", flush=True)
     db.close()

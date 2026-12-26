@@ -127,6 +127,42 @@ for n in range(3):
 check("show-on-error: never another project's", seen and "OTHER" not in seen,
       seen[:120])
 
+print("a damaged store costs the memories, not the hook")
+with open(DB, "wb") as f:
+    f.write(b"not a database, " * 400)
+check("session start fails open", "No stored memories" in session_start(repo))
+
+print("an export is one snapshot")
+db = fresh()
+db.execute("PRAGMA journal_mode=WAL")
+mid = add(db, "used while the export runs")
+db.close()
+db = sqlite3.connect(DB)
+rfm.register(db)
+
+
+class Interrupted(io.StringIO):
+    """Another session uses the memory once its summary row is written."""
+    def write(self, text):
+        if '"table": "rfm_memories"' in text:
+            w = sqlite3.connect(DB)
+            rfm.register(w)
+            w.execute("SELECT rfm_record_access(?)", (mid,))
+            w.commit()
+            w.close()
+        return super().write(text)
+
+
+out = Interrupted()
+store.export_store(db, out)
+got = [json.loads(l) for l in out.getvalue().splitlines()[1:]]
+count = [r["row"]["access_count"] for r in got if r["table"] == "rfm_memories"]
+ledger = [r for r in got if r["table"] == "rfm_accesses"]
+check("summary and ledger agree", count == [len(ledger)],
+      f"{count} against {len(ledger)}")
+check("and the transaction is closed", not db.in_transaction)
+db.close()
+
 print("the sweep keeps what it asked for")
 db = fresh()
 mid = sweep.admit(db, {"content": "Widget's tests need the fixture server up.",
@@ -277,7 +313,45 @@ if server:
     server._update(mid, "corrected text")
     n = d.execute("SELECT count(*) FROM rfm_memory_history").fetchone()[0]
     check("a no-op update adds nothing", n == 1)
+
+    def refused(fn, *a, **k):
+        try:
+            fn(*a, **k)
+            return False
+        except ValueError:
+            return True
+
+    d.execute("UPDATE rfm_memories SET verified = 'contradicted' WHERE id = ?",
+              (mid,))
+    d.commit()
+    before = d.execute("SELECT access_count FROM rfm_memories WHERE id = ?",
+                       (mid,)).fetchone()
+    check("search never returns a contradicted memory, or credits it a use",
+          mid not in [h.id for h in server._search("corrected text", 50)]
+          and before == d.execute("SELECT access_count FROM rfm_memories "
+                                  "WHERE id = ?", (mid,)).fetchone())
+    check("memory_get still shows it, with the verdict",
+          server._get(mid).verified == "contradicted")
+    cased = server._save("scoped fact", "Widget").id
+    check("search folds scope case, as the hooks do",
+          cased in [h.id for h in server._search("scoped fact", 50, "widget")])
+    check("so does save's dedup",
+          server._save("scoped fact", "widget").id == cased)
+    server._feedback(cased, True)
+    check("a duplicate vote is refused", refused(server._feedback, cased, True))
+    check("a refused vote leaves no transaction open", not d.in_transaction)
+    other = sqlite3.connect(path, timeout=0.2)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        free = True
+    except sqlite3.OperationalError:
+        free = False
+    other.close()
+    check("so another session can write", free)
     store.stamp_embedder(d, "another-model", 4)
+    check("update refuses another model's vectors",
+          refused(server._update, cased, "reworded")
+          and server._get(cased).content == "scoped fact")
     try:
         server._search("anything")
         raised = False

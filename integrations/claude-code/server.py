@@ -16,6 +16,7 @@ Env:
                  identical vectors for the same model; only install weight
                  differs.
 """
+import contextlib
 import functools
 import json
 import math
@@ -92,6 +93,10 @@ class MemoryRow(BaseModel):
     era: str | None = Field(
         default=None, description="version or era the sweep bound this "
         "memory to; None = no bound recorded.")
+    verified: str | None = Field(
+        default=None, description="the verify pass's last verdict; a "
+        "'contradicted' memory is kept but never delivered. None = never "
+        "checked.")
 
 
 class ListResult(BaseModel):
@@ -168,10 +173,25 @@ _lock = threading.RLock()
 _embed_lock = threading.Lock()
 
 
+@contextlib.contextmanager
+def _tx():
+    """The store under _lock, rolled back if the body raises. The connection
+    lives as long as the session, so a failed write left uncommitted (the
+    engine refusing a duplicate outcome, after its UPDATE opened the
+    transaction) would keep every other session locked out of the store."""
+    with _lock:
+        d = db()
+        try:
+            yield d
+        except BaseException:
+            d.rollback()
+            raise
+
+
 def serialized(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        with _lock:
+        with _tx():
             return fn(*args, **kwargs)
     return wrapper
 
@@ -325,11 +345,11 @@ def _scope_sql(scope):
     facts stay in their project; preferences saved without a scope stay
     visible everywhere, which is the split that makes one database usable
     across repositories."""
-    return "" if scope is None else "AND (scope = ? OR scope IS NULL)"
+    return "" if scope is None else f"AND {store.in_scope(scope)[0]}"
 
 
 def _scope_args(scope):
-    return () if scope is None else (scope,)
+    return () if scope is None else store.in_scope(scope)[1]
 
 
 MAX_CONTENT = 4000
@@ -366,14 +386,14 @@ def _save(content: str, scope: str | None = None) -> SaveResult:
     content = _check(content)
     vec = embed(content)                # before _lock: may load the model
     _embedder_guard(vec)
-    with _lock:
-        d = db()
+    with _tx() as d:
         # Dedup within the same scope only (IS is NULL-safe equality). A
         # content-only match returned 'already stored' with another scope's
         # row id — a success envelope for a memory that scope's searches
-        # could never retrieve.
+        # could never retrieve. Scope is case-folded, as in every search.
         dup = d.execute(
-            "SELECT id FROM rfm_memories WHERE content = ? AND scope IS ?",
+            "SELECT id FROM rfm_memories WHERE content = ? "
+            "AND scope IS ? COLLATE NOCASE",
             (content, scope)).fetchone()
         if dup:
             log("save", id=dup[0], status="duplicate", chars=len(content))
@@ -412,8 +432,8 @@ def _update(memory_id: int, content: str) -> UpdateResult:
     deletes it."""
     content = _check(content)
     vec = embed(content)                # before _lock: may load the model
-    with _lock:
-        d = db()
+    _embedder_guard(vec)
+    with _tx() as d:
         row = d.execute(
             "SELECT access_count, value_score, outcome_count, scope, content "
             "FROM rfm_memories WHERE id = ?", (memory_id,)).fetchone()
@@ -424,7 +444,8 @@ def _update(memory_id: int, content: str) -> UpdateResult:
         # 'delete one of the two' would destroy a valid memory's history.
         clash = d.execute(
             "SELECT id FROM rfm_memories WHERE content = ? AND id != ? "
-            "AND scope IS ?", (content, memory_id, row[3])).fetchone()
+            "AND scope IS ? COLLATE NOCASE",
+            (content, memory_id, row[3])).fetchone()
         if clash:
             raise ValueError(f"memory {clash[0]} already has that exact content; "
                              f"delete one of the two rather than duplicating")
@@ -447,7 +468,7 @@ def _get(memory_id: int) -> MemoryRow:
     d = db()
     r = d.execute(
         """SELECT id, content, created_at, access_count, value_score,
-                  outcome_count, rfm_score(id), scope, era
+                  outcome_count, rfm_score(id), scope, era, verified
            FROM rfm_memories WHERE id = ?""",
         (memory_id,)).fetchone()
     if r is None:
@@ -455,7 +476,8 @@ def _get(memory_id: int) -> MemoryRow:
     return MemoryRow(id=r[0], content=r[1],
                      created=_day(r[2]),
                      accesses=r[3], value=round(r[4], 3), outcomes=r[5],
-                     score=round(r[6], 4), scope=r[7], era=r[8])
+                     score=round(r[6], 4), scope=r[7], era=r[8],
+                     verified=r[9])
 
 
 def _day(ts: float) -> str:
@@ -499,8 +521,7 @@ def _reembed() -> int:
         rows = db().execute("SELECT id, content FROM rfm_memories WHERE "
                             f"{store.released()}").fetchall()
     vecs = [(embed(content), mid) for mid, content in rows]
-    with _lock:
-        d = db()
+    with _tx() as d:
         d.executemany("UPDATE rfm_memories SET embedding = ? WHERE id = ?",
                       vecs)
         d.execute("UPDATE rfm_memories SET embedding = NULL WHERE NOT "
@@ -520,8 +541,7 @@ def _search(query: str, limit: int = 5, scope: str | None = None,
     qvec = embed(query)                 # before _lock: may load the model
     _embedder_guard(qvec)
     _backfill()
-    with _lock:
-        d = db()
+    with _tx() as d:
         # The FROZEN composition (PROTOCOL.md): clamped similarity x bounded
         # prior rfm_prior(id) = (1-beta) + beta*rfm_score(id), beta = 0.3.
         # The unbounded sim x rfm_score variant was falsified by the
@@ -535,7 +555,8 @@ def _search(query: str, limit: int = 5, scope: str | None = None,
                           max(1.0 - vec_distance_cosine(embedding, ?), 0) AS sim,
                           rfm_prior(id) AS prior
                    FROM rfm_memories WHERE embedding IS NOT NULL
-                   AND {store.released()} {_scope_sql(scope)})
+                   AND {store.released()} AND {store.not_contradicted()}
+                   {_scope_sql(scope)})
                WHERE score >= ? ORDER BY score DESC LIMIT ?""",
             (qvec, *_scope_args(scope), min_score, limit)).fetchall()
 
@@ -543,7 +564,7 @@ def _search(query: str, limit: int = 5, scope: str | None = None,
         # (recency+frequency). But only genuine re-encounters count. A client
         # that retries, or fires speculative searches, would otherwise
         # manufacture frequency out of nothing -- and because activation
-        # clamps the age of an access at EPS=1e-3 days, a burst of
+        # clamps the age of an access at EPS=1e-3 seconds, a burst of
         # near-instant re-accesses is not a small error but the largest
         # possible one. ACT-R's spacing effect is about genuine rehearsal;
         # suppressing a re-access inside the window keeps the measured
@@ -564,7 +585,8 @@ def _search(query: str, limit: int = 5, scope: str | None = None,
             # snapshot the main query saw.
             sim_only = [r[0] for r in d.execute(
                 f"""SELECT id FROM rfm_memories WHERE embedding IS NOT NULL
-                    AND {store.released()} {_scope_sql(scope)}
+                    AND {store.released()} AND {store.not_contradicted()}
+                    {_scope_sql(scope)}
                     ORDER BY max(1.0 - vec_distance_cosine(embedding, ?), 0) DESC
                     LIMIT ?""", (*_scope_args(scope), qvec, limit))]
             got = [r[0] for r in rows]
@@ -653,7 +675,7 @@ def _list(limit: int = 20, offset: int = 0) -> ListResult:
     offset = max(0, int(offset))
     rows = d.execute(
         """SELECT id, content, created_at, access_count, value_score, outcome_count,
-                  rfm_score(id) AS score, scope, era
+                  rfm_score(id) AS score, scope, era, verified
            FROM rfm_memories ORDER BY score DESC LIMIT ? OFFSET ?""",
         (limit, offset)).fetchall()
     total = d.execute("SELECT count(*) FROM rfm_memories").fetchone()[0]
@@ -662,7 +684,8 @@ def _list(limit: int = 20, offset: int = 0) -> ListResult:
         items=[MemoryRow(id=r[0], content=r[1],
                          created=_day(r[2]),
                          accesses=r[3], value=round(r[4], 3), outcomes=r[5],
-                         score=round(r[6], 4), scope=r[7], era=r[8])
+                         score=round(r[6], 4), scope=r[7], era=r[8],
+                     verified=r[9])
                for r in rows],
         total=total, has_more=offset + len(rows) < total)
 

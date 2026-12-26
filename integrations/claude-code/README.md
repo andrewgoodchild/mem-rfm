@@ -150,12 +150,14 @@ the quote's window, and asks one LLM call per memory whether the conversation
 still supports the memory as stated. Verdicts are `confirmed`, `contradicted`
 (the model must quote the overriding turn, and the code checks the quote is in
 the window), `unsupported`, or `source_gone` once Claude Code has deleted the
-transcript. A `contradicted` row leaves every delivery path; nothing is deleted
+transcript. A check the model never answered writes nothing. A `contradicted` row leaves every delivery path; nothing is deleted
 or rewritten, and a proposed correction is printed, never applied. `--all`
 re-checks rows already verified; a `memory_update` clears the verdict. Track
-35 measured the verdicts on 100 falsified memories: `contradicted` was wrong
-once in 133 true memories, so the gate acts on it; `confirmed` was given to
-43 of the 100 wrong memories, so it is not a mark of truth.
+35 measured the verdicts on 100 falsified memories: 1 of 133 unaltered
+memories was marked `contradicted`, so the gate acts on it; it marked only 31
+of the 100 wrong ones that way, and `confirmed` 43 of them, so it is not a mark
+of truth. It reads only the quote's own window, so a reversal later in a long
+session can be missed.
 
 Remove with `claude mcp remove rfm-memory`. The database is plain SQLite —
 inspect it with any sqlite3 client; scoring columns are plain REALs. Session-start
