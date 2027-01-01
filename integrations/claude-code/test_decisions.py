@@ -9,6 +9,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TMP = tempfile.mkdtemp(prefix="rfm-decisions-")
@@ -139,6 +140,52 @@ check("another model's store is refused before any model call",
       rc == 1 and not calls
       and n == db.execute("SELECT count(*) FROM rfm_memories").fetchone())
 db.close()
+
+# The date of a memory is its conversation's, not the run's. The newer chat is
+# formed first and the older one backfilled after it.
+def chat_file(name, text, *times):
+    p = os.path.join(TMP, name)
+    with open(p, "w") as f:
+        for t in times:
+            f.write(json.dumps({"type": "user", "timestamp": t,
+                                "message": {"content": text}}) + "\n")
+        # Bookkeeping written when the session is reopened is not speech.
+        f.write(json.dumps({"type": "summary",
+                            "timestamp": "2026-12-31T12:00:00Z"}) + "\n")
+    return p
+
+
+DB = os.path.join(TMP, "dated.db")
+sweep.DB_PATH = U.DB_PATH = DB
+U.K = 2
+store.project = lambda cwd=None: "proj"
+sweep.llm = lambda p: json.dumps([
+    {"content": "retry limit is 5", "quote": "retry five times from now on"}
+    if "five times" in p else
+    {"content": "retry limit is 3", "quote": "retry three times as agreed"}])
+before = time.time()
+D.main([chat_file("new.jsonl", "retry five times from now on",
+                  "2026-11-30T12:00:00Z", "2026-12-01T12:00:00Z"), "--save"])
+D.main([chat_file("old.jsonl", "retry three times as agreed",
+                  "2026-06-01T12:00:00Z"), "--save"])
+lines = [line for _row, line in U.rendered(U.retrieve("retry limit?"))]
+check("each shows the day its conversation last spoke",
+      sorted(line.split("saved ")[1] for line in lines)
+      == ["2026-06-01] retry limit is 3", "2026-12-01] retry limit is 5"],
+      str(lines))
+check("grouped: the later decision first, whichever was formed first",
+      "2026-12-01" in lines[0], str(lines))
+db = sqlite3.connect(DB)
+rfm.register(db)
+check("the row's own age is when it was saved",
+      all(r[0] >= before for r in
+          db.execute("SELECT created_at FROM rfm_memories")))
+db.execute("UPDATE rfm_memories SET last_access = NULL, access_count = 0")
+check("so a backfilled decision is not prunable on arrival",
+      not any(r[0] for r in
+              db.execute("SELECT rfm_prunable(id, 30) FROM rfm_memories")))
+db.close()
+check("a transcript with no timestamps has no date", D.stated_at(path) is None)
 
 print(f"{'FAILED' if failures else 'OK'}: {len(failures)} failures")
 sys.exit(1 if failures else 0)

@@ -276,20 +276,22 @@ def claude_tools(records):
     return dict(out)
 
 
-def claude_start(records):
-    """Epoch seconds of the earliest transcript timestamp, or None."""
-    best = None
+def claude_times(records):
+    """Epoch seconds of every readable transcript timestamp, in order."""
     for d in records:
         ts = d.get("timestamp")
         if not isinstance(ts, str):
             continue
         try:
-            t = datetime.datetime.fromisoformat(
+            yield datetime.datetime.fromisoformat(
                 ts.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+        except (ValueError, OverflowError, OSError):
             continue
-        best = t if best is None else min(best, t)
-    return best
+
+
+def claude_start(records):
+    """Epoch seconds of the earliest transcript timestamp, or None."""
+    return min(claude_times(records), default=None)
 
 
 def claude_cwd(records):

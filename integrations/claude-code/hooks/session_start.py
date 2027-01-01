@@ -112,7 +112,7 @@ def staged_review_note():
 
 
 def top_memories(hook_input):
-    """The rows to inject: [(id, content, score, created_at)]. A store that
+    """The rows to inject: [(id, content, score, date)]. A store that
     is locked or damaged costs this session its memories, not its hook."""
     if not os.path.exists(DB_PATH):
         return []
@@ -147,7 +147,8 @@ def top_memories(hook_input):
         scoped, scope_args = store.in_scope(store.project(
             harnesses.payload_field(harnesses.current(), "cwd", hook_input)))
         return db.execute(
-            "SELECT id, content, rfm_score(id) AS s, created_at FROM rfm_memories "
+            f"SELECT id, content, rfm_score(id) AS s, {store.DATED} "
+            "FROM rfm_memories "
             "WHERE NOT (outcome_count > 0 AND value_score < 0) "
             f"AND {store.released()} AND {store.not_contradicted()} "
             f"AND {scoped} "

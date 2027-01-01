@@ -19,7 +19,7 @@ import re
 import sqlite3
 import time
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 FORMAT = "mem-rfm-export"
 FORMAT_VERSION = 1
 
@@ -27,10 +27,16 @@ FORMAT_VERSION = 1
 # the memory can be checked against that source later (verify.py). verified:
 # the last check's verdict, one of VERDICTS, or NULL for never checked;
 # verified_at: when. Rows a person saved by hand have none of the three.
+# stated_at: when the source said it, for a memory formed from an older
+# conversation. created_at stays the row's own age: retention reads that, and
+# a row backdated there would be pruned before it was ever shown.
 COLUMNS = (("embedding", "BLOB"), ("scope", "TEXT"),
            ("condition_class", "TEXT"), ("sightings", "INTEGER"),
            ("era", "TEXT"), ("origins", "TEXT"), ("source", "TEXT"),
-           ("quote", "TEXT"), ("verified", "TEXT"), ("verified_at", "REAL"))
+           ("quote", "TEXT"), ("verified", "TEXT"), ("verified_at", "REAL"),
+           ("stated_at", "REAL"))
+# SQL: the date a memory is shown and ordered by.
+DATED = "COALESCE(stated_at, created_at)"
 # The verify pass's states. Only `contradicted` changes delivery: the source
 # itself overrides the memory, so showing it spends a slot on advice the
 # evidence already voted against. `unsupported` and `source_gone` are

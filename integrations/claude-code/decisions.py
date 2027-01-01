@@ -28,7 +28,9 @@ that source later, the one check the outcome ledger cannot make for a rule
 
 Conversations are not consolidated. A later decision does not replace an
 earlier one: an LLM doing that was wrong on 13 of 21 (Track 28). Both stay,
-dated, and delivery shows the later first.
+each dated by when its conversation last spoke, not by when this ran, so an
+old chat formed today still reads as old. Grouped delivery shows the later
+first; the default ranks by score and leaves the dates to tell them apart.
 
 Usage: decisions.py TRANSCRIPT [--save] [--scope NAME]
 """
@@ -91,6 +93,13 @@ def chat_of(path):
         if text:
             turns.append(f"{rec['type'].upper()}: {text}")
     return "\n\n".join(turns)
+
+
+def stated_at(path):
+    """When the conversation last spoke, in epoch seconds, or None."""
+    return max(transcripts.claude_times(
+        r for r in transcripts.main_thread(transcripts.parse_jsonl(path))
+        if r.get("type") in ("user", "assistant")), default=None)
 
 
 def windows(chat, cap=CAP):
@@ -156,11 +165,12 @@ def source_of(chat):
 
 
 def save(db, memories, source, scope, embed, created_at=None,
-         transcript=None):
+         transcript=None, stated=None):
     """Insert a conversation's memories, sanitized as a server save is.
     Re-forming a conversation adds nothing. A memory may be a string or a
     form_items dict; a dict's quote is kept, and `transcript` (a path) goes
-    in `origins` as the source verify.py reads it back from."""
+    in `origins` as the source verify.py reads it back from. `stated` is when
+    the conversation happened; created_at is the row's age, now by default."""
     if db.execute("SELECT 1 FROM rfm_memories WHERE source = ? LIMIT 1",
                   (source,)).fetchone():
         return []
@@ -175,10 +185,11 @@ def save(db, memories, source, scope, embed, created_at=None,
         blob = struct.pack(f"{len(vec)}f", *vec) if vec else None
         cur = db.execute(
             "INSERT INTO rfm_memories (content, created_at, embedding, scope,"
-            " source, quote, origins) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            " source, quote, origins, stated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (text, created_at or time.time(), blob, scope, source,
              secret_scan.redact(quote)[0] if isinstance(quote, str) else None,
-             origins))
+             origins, stated))
         ids.append(cur.lastrowid)
     return ids
 
@@ -234,7 +245,8 @@ def main(argv=None):
         print(json.dumps({**summary, "saved": None}))
         return 0
     ids = save(db, memories, source_of(chat), args.scope or store.project(),
-               ups.embed, transcript=args.transcript)
+               ups.embed, transcript=args.transcript,
+               stated=stated_at(args.transcript))
     db.commit()
     db.close()
     sweep._log({"op": "decide", **summary, "saved": len(ids)})
