@@ -200,8 +200,8 @@ def retrieve(prompt, cwd=None):
         return []
     scoped, args = store.in_scope(store.project(cwd))
     rows = db.execute(
-        "SELECT id, content, embedding, rfm_prior(id) AS prior, created_at, "
-        "source "
+        "SELECT id, content, embedding, rfm_prior(id) AS prior, "
+        f"{store.DATED}, source "
         "FROM rfm_memories "
         "WHERE NOT (outcome_count > 0 AND value_score < 0) "
         f"AND {store.released()} AND {store.not_contradicted()} "

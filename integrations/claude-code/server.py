@@ -550,8 +550,8 @@ def _search(query: str, limit: int = 5, scope: str | None = None,
         # are unchanged.
         rows = d.execute(
             f"""SELECT id, content, sim, prior, sim * prior AS score, last_access,
-                      created_at FROM (
-                   SELECT id, content, last_access, created_at,
+                      dated FROM (
+                   SELECT id, content, last_access, {store.DATED} AS dated,
                           max(1.0 - vec_distance_cosine(embedding, ?), 0) AS sim,
                           rfm_prior(id) AS prior
                    FROM rfm_memories WHERE embedding IS NOT NULL

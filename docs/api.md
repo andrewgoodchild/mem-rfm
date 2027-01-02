@@ -153,6 +153,10 @@ memory rests on; a `decide` row also records its transcript in `origins` as
 checked; a check the model never answered writes nothing) and `verified_at`. `mem_rfm_cli.py verify` writes them; every
 delivery path skips `contradicted` rows (`RFM_VERIFY_GATE=0` lifts that);
 `memory_update` clears both, since a verdict is about one wording.
+Schema version 4 (2027-01-02) adds `stated_at`: when the conversation behind a
+`decide --save` row last spoke, NULL for everything else. Injection and search
+show it in place of `created_at`, which stays the day the row was written,
+because retention and scoring measure a row's age from it.
 
 ## Retention
 
