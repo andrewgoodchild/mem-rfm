@@ -4007,3 +4007,54 @@ formation as a path; a fail on either, on a current model, makes it a law of
 the venue rather than of the models. Cost: the operator's own sessions, plus
 judge calls, under $5. Runs only when the operator makes the install change;
 registered here so the bars precede it.
+
+## Archived prototypes (October 2026) — EXPLORATORY: three did not help, one is an open lead
+
+Four prototypes from 2026-10-15 that were never merged. None was
+pre-registered and none changed a frozen parameter. The code is kept at the
+tags below; `main` does not contain it.
+
+| tag | idea | result |
+|---|---|---|
+| `archive/turn-feedback` | read the user's next prompt as feedback on the last turn | no correct labels |
+| `archive/supersede-versions` | keep old versions on update, search "as of" a date | no read-time route helped |
+| `archive/recent-digest` | spend part of the context on a digest of recent history | no gain; 5 points lower, not significant |
+| `archive/access-kind` | rank by used accesses, not every access shown | AUC 0.816 → 0.927, partly circular |
+
+**Next-prompt feedback.** On one user's 36 interactive sessions (2,246
+follow-up prompts), a loose pattern set labelled 15 prompts and got none right;
+the tightened set labelled none. The event it needs, a feedback prompt after a
+turn where a memory was shown and its condition fired, never occurred.
+
+**Versions and "as of" search.** LongMemEval-S retrieval, n=500, MiniLM, k=10.
+Cutting off at the end of the question's day changed nothing. Cutting off at its
+exact time lowered temporal-reasoning session recall from 0.821 to 0.632,
+because same-day evidence can be stamped after the question. Letting the latest
+near-duplicate win traded evidence recall for update preference (at cosine 0.8,
+knowledge-update preference 0.449 → 0.487, recall −0.007). This tested
+similarity at read time only, not replacement keyed on subject and attribute.
+
+**Recent-history digest.** At matched context on 80 held-out LongMemEval
+questions, the digest arm scored 0.8625 against 0.9125 for mem-rfm: paired
+−5.0pp [−11.25, 0.0], McNemar p = 0.22 (1 question won, 5 lost).
+
+**Used vs shown accesses.** The branch recorded no result, so the script was run
+unchanged on 2027-01-02 against the stored live A/B databases: 73 labelled
+sessions, 127 positives, 7 negatives. It replays SessionStart ranking with
+shown-only accesses down-weighted.
+
+| weight on shown-only accesses | hits@3 | hits@5 | AUC [95% CI, session bootstrap] |
+|---|---|---|---|
+| 1 (current) | 106 | 119 | 0.816 [0.72, 0.90] |
+| 0.5 | 110 | 123 | 0.860 [0.78, 0.93] |
+| 0.25 | 113 | 125 | 0.897 [0.82, 0.95] |
+| 0 (used only) | 117 | 126 | 0.927 [0.88, 0.96] |
+
+Used-only minus current is +0.112, [+0.048, +0.177] resampling sessions and
+[+0.000, +0.184] resampling runs. This is a lead, not a finding. The detector
+that decides an access was "used" also supplies most of the positive labels, so
+some of the gain is the same task family reusing the same memory. Against that,
+only memories surfaced at the time could earn a label, which favours the current
+ranking. The gain comes from three of the nine runs; four are unchanged
+and two cannot be scored. It would need a registered test with independent
+labels before the ranking changes.
